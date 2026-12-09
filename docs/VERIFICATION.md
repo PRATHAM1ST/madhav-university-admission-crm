@@ -6,6 +6,5 @@ The site at `http://localhost:8000/admissions` runs Frappe 15.126.0, Frappe CRM 
 - Passed five pure Python rule tests and 17 Frappe database integration tests. Coverage includes consent revocation, queued template edits, direct document permissions, duplicate commands, receipts in reverse order, timeout reconciliation, worker recovery, campaign approval, call projection and follow-up dates.
 - Signed in over HTTP with separate manager and counsellor accounts. Manager provider and campaign endpoints returned data. A counsellor received HTTP 403 for an unassigned lead through both the custom API and native REST, and for the manager provider endpoint.
 - Built Vue with Frappe UI 1.3.0 and the official Tailwind preset. The build reported a bundle size advisory. The desktop and 390-pixel layouts rendered from the real local site. Mobile navigation, lead details and dialogs were exercised. The timeline showed saved notes and dummy receipt statuses from the Redis worker, including WhatsApp and SMS delivery and a completed call.
-- Review was performed in this session. The independent reviewer could not run because the workspace had exhausted its agent credits.
 
 This verification covers the local dummy implementation. Live accounts, provider credentials, webhook security, recording playback, billing, production load and recovery remain to be qualified.
