@@ -1,0 +1,122 @@
+{
+  "doctype": "DocType",
+  "name": "UC Template",
+  "module": "University Communications",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "field_order": [
+    "template_revision_key",
+    "title",
+    "provider_account",
+    "channel",
+    "purpose",
+    "language",
+    "revision",
+    "approval_status",
+    "body",
+    "dlt_pe_id",
+    "dlt_header",
+    "dlt_content_id"
+  ],
+  "fields": [
+    {
+      "fieldname": "template_revision_key",
+      "label": "Template Revision Key",
+      "fieldtype": "Data",
+      "reqd": 1,
+      "unique": 1
+    },
+    {
+      "fieldname": "title",
+      "label": "Title",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "provider_account",
+      "label": "Provider Account",
+      "fieldtype": "Link",
+      "options": "UC Provider Account",
+      "reqd": 1
+    },
+    {
+      "fieldname": "channel",
+      "label": "Channel",
+      "fieldtype": "Select",
+      "options": "WhatsApp\nSMS\nVoice",
+      "reqd": 1
+    },
+    {
+      "fieldname": "purpose",
+      "label": "Purpose",
+      "fieldtype": "Data",
+      "default": "Admissions updates",
+      "reqd": 1
+    },
+    {
+      "fieldname": "language",
+      "label": "Language",
+      "fieldtype": "Data",
+      "default": "en"
+    },
+    {
+      "fieldname": "revision",
+      "label": "Revision",
+      "fieldtype": "Int",
+      "default": "1"
+    },
+    {
+      "fieldname": "approval_status",
+      "label": "Approval Status",
+      "fieldtype": "Select",
+      "options": "Draft\nApproved\nPaused\nRejected",
+      "default": "Draft"
+    },
+    {
+      "fieldname": "body",
+      "label": "Body",
+      "fieldtype": "Text",
+      "reqd": 1
+    },
+    {
+      "fieldname": "dlt_pe_id",
+      "label": "Dlt Pe Id",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "dlt_header",
+      "label": "Dlt Header",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "dlt_content_id",
+      "label": "Dlt Content Id",
+      "fieldtype": "Data"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 1,
+      "create": 1,
+      "delete": 0,
+      "report": 1
+    },
+    {
+      "role": "Admissions Manager",
+      "read": 1,
+      "write": 1,
+      "create": 1,
+      "report": 1
+    },
+    {
+      "role": "Admissions Counsellor",
+      "read": 1
+    }
+  ],
+  "track_changes": 1,
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "title_field": "title"
+}

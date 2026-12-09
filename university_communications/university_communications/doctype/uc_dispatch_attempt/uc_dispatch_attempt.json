@@ -1,0 +1,112 @@
+{
+  "doctype": "DocType",
+  "name": "UC Dispatch Attempt",
+  "module": "University Communications",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "field_order": [
+    "attempt_key",
+    "lead",
+    "outbox",
+    "provider_account",
+    "attempt_number",
+    "started_at",
+    "completed_at",
+    "request_fingerprint",
+    "provider_object_id",
+    "outcome",
+    "reason"
+  ],
+  "fields": [
+    {
+      "fieldname": "attempt_key",
+      "label": "Attempt Key",
+      "fieldtype": "Data",
+      "reqd": 1,
+      "unique": 1
+    },
+    {
+      "fieldname": "lead",
+      "label": "Lead",
+      "fieldtype": "Link",
+      "options": "CRM Lead",
+      "reqd": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "outbox",
+      "label": "Outbox",
+      "fieldtype": "Link",
+      "options": "UC Outbox",
+      "reqd": 1
+    },
+    {
+      "fieldname": "provider_account",
+      "label": "Provider Account",
+      "fieldtype": "Link",
+      "options": "UC Provider Account",
+      "reqd": 1
+    },
+    {
+      "fieldname": "attempt_number",
+      "label": "Attempt Number",
+      "fieldtype": "Int",
+      "reqd": 1
+    },
+    {
+      "fieldname": "started_at",
+      "label": "Started At",
+      "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "completed_at",
+      "label": "Completed At",
+      "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "request_fingerprint",
+      "label": "Request Fingerprint",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "provider_object_id",
+      "label": "Provider Object Id",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "outcome",
+      "label": "Outcome",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "reason",
+      "label": "Reason",
+      "fieldtype": "Small Text"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "delete": 0,
+      "report": 1
+    },
+    {
+      "role": "Admissions Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "report": 1
+    },
+    {
+      "role": "Admissions Counsellor",
+      "read": 1
+    }
+  ],
+  "track_changes": 1,
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "title_field": null
+}

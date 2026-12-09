@@ -1,0 +1,16 @@
+[project]
+name = "university_communications"
+version = "0.1.0"
+description = "Admissions Connect: a Frappe CRM workspace and simulated communications platform"
+authors = [{ name = "Admissions Connect" }]
+requires-python = ">=3.10"
+readme = "README.md"
+dependencies = []
+
+[build-system]
+requires = ["flit_core>=3.4,<4"]
+build-backend = "flit_core.buildapi"
+
+[tool.bench.frappe-dependencies]
+frappe = ">=15.0.0,<17.0.0"
+crm = ">=1.0.0,<2.0.0"

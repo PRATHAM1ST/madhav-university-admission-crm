@@ -1,0 +1,46 @@
+import frappe
+from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+
+def create_roles():
+    for role in ("Admissions Counsellor", "Admissions Manager"):
+        if not frappe.db.exists("Role", role):
+            frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(ignore_permissions=True)
+
+
+def after_install():
+    create_roles()
+    after_migrate()
+    seed_configuration()
+
+
+def after_migrate():
+    create_custom_fields({"CRM Lead": [
+        {"fieldname": "uc_admissions", "label": "Admissions", "fieldtype": "Section Break", "insert_after": "lead_owner"},
+        {"fieldname": "uc_programme", "label": "Programme", "fieldtype": "Data", "insert_after": "uc_admissions"},
+        {"fieldname": "uc_cycle", "label": "Admission cycle", "fieldtype": "Data", "insert_after": "uc_programme"},
+        {"fieldname": "uc_city", "label": "City", "fieldtype": "Data", "insert_after": "uc_cycle"},
+        {"fieldname": "uc_stage", "label": "Admission stage", "fieldtype": "Select", "options": "New\nContacted\nInterested\nApplication\nAdmitted\nNot interested", "default": "New", "insert_after": "uc_city"},
+        {"fieldname": "uc_priority", "label": "Priority", "fieldtype": "Select", "options": "Normal\nHigh", "default": "Normal", "insert_after": "uc_stage"},
+        {"fieldname": "uc_next_follow_up", "label": "Next follow-up", "fieldtype": "Datetime", "insert_after": "uc_priority"},
+        {"fieldname": "uc_source_key", "label": "Intake identity", "fieldtype": "Data", "unique": 1, "read_only": 1, "insert_after": "uc_next_follow_up"},
+        {"fieldname": "uc_source_label", "label": "Enquiry source", "fieldtype": "Data", "insert_after": "uc_source_key"},
+        {"fieldname": "uc_is_demo", "label": "Fictional demo record", "fieldtype": "Check", "read_only": 1, "insert_after": "uc_source_label"},
+    ]}, update=True)
+    for dt, columns in [("UC Outbox", ["state", "creation"]), ("UC Endpoint", ["lead", "channel"]), ("UC Consent Event", ["endpoint", "creation"]), ("UC Provider Event", ["lead", "creation"]), ("UC Campaign Recipient", ["campaign", "lead"])]:
+        frappe.db.add_index(dt, columns)
+
+
+def seed_configuration():
+    for channel in ("WhatsApp", "SMS", "Voice"):
+        key = "dummy-" + channel.lower()
+        if not frappe.db.exists("UC Provider Account", {"account_key": key}):
+            frappe.get_doc({"doctype": "UC Provider Account", "account_key": key, "title": channel + " simulator", "channel": channel, "provider": "Dummy", "enabled": 1, "sender_identity": "SIMULATED"}).insert(ignore_permissions=True)
+    templates = [
+        ("campus-visit-en-v1", "Campus visit invitation", "WhatsApp", "Hello {first_name}, we would love to show you our campus. Reply with a convenient day to explore {programme}."),
+        ("application-checklist-en-v1", "Application checklist", "WhatsApp", "Hi {first_name}, your next step for {programme} is to complete your application and upload your academic documents. We are here to help."),
+        ("follow-up-sms-en-v1", "Counselling follow-up", "SMS", "Hi {first_name}, your admissions counsellor is ready to help with {programme}. Please reply to arrange a convenient time."),
+    ]
+    for key, title, channel, body in templates:
+        if not frappe.db.exists("UC Template", {"template_revision_key": key}):
+            frappe.get_doc({"doctype": "UC Template", "template_revision_key": key, "title": title, "provider_account": frappe.db.get_value("UC Provider Account", {"account_key": "dummy-" + channel.lower()}), "channel": channel, "body": body, "approval_status": "Approved", "dlt_pe_id": "DUMMY-PE" if channel == "SMS" else "", "dlt_header": "DEMO" if channel == "SMS" else "", "dlt_content_id": "DUMMY-TEMPLATE" if channel == "SMS" else ""}).insert(ignore_permissions=True)

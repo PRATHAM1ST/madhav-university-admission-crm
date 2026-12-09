@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.env
+.venv/
+*.egg-info/
+node_modules/
+tmp/
+.playwright-mcp/
+reference-site.png
+output/
+.runtime/
+.pytest_cache/

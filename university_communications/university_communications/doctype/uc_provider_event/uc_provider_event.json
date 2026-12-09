@@ -1,0 +1,123 @@
+{
+  "doctype": "DocType",
+  "name": "UC Provider Event",
+  "module": "University Communications",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "field_order": [
+    "event_key",
+    "lead",
+    "outbox",
+    "provider_account",
+    "channel",
+    "event_type",
+    "normalized_status",
+    "content",
+    "payload_hash",
+    "occurred_at",
+    "processing_state",
+    "processing_error"
+  ],
+  "fields": [
+    {
+      "fieldname": "event_key",
+      "label": "Event Key",
+      "fieldtype": "Data",
+      "reqd": 1,
+      "unique": 1
+    },
+    {
+      "fieldname": "lead",
+      "label": "Lead",
+      "fieldtype": "Link",
+      "options": "CRM Lead",
+      "reqd": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "outbox",
+      "label": "Outbox",
+      "fieldtype": "Link",
+      "options": "UC Outbox"
+    },
+    {
+      "fieldname": "provider_account",
+      "label": "Provider Account",
+      "fieldtype": "Link",
+      "options": "UC Provider Account",
+      "reqd": 1
+    },
+    {
+      "fieldname": "channel",
+      "label": "Channel",
+      "fieldtype": "Select",
+      "options": "WhatsApp\nSMS\nVoice",
+      "reqd": 1
+    },
+    {
+      "fieldname": "event_type",
+      "label": "Event Type",
+      "fieldtype": "Select",
+      "options": "Status\nIncoming",
+      "reqd": 1
+    },
+    {
+      "fieldname": "normalized_status",
+      "label": "Normalized Status",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "content",
+      "label": "Content",
+      "fieldtype": "Text"
+    },
+    {
+      "fieldname": "payload_hash",
+      "label": "Payload Hash",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "occurred_at",
+      "label": "Occurred At",
+      "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "processing_state",
+      "label": "Processing State",
+      "fieldtype": "Select",
+      "options": "Processed\nQuarantined",
+      "default": "Processed"
+    },
+    {
+      "fieldname": "processing_error",
+      "label": "Processing Error",
+      "fieldtype": "Small Text"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "delete": 0,
+      "report": 1
+    },
+    {
+      "role": "Admissions Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "report": 1
+    },
+    {
+      "role": "Admissions Counsellor",
+      "read": 1
+    }
+  ],
+  "track_changes": 1,
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "title_field": null
+}

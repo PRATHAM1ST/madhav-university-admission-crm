@@ -1,0 +1,64 @@
+"""SQL is the durable queue; Redis only schedules execution."""
+from datetime import timedelta
+import frappe
+from frappe.utils import now_datetime
+from university_communications.api import lock
+from university_communications.policy import eligibility, template_fingerprint
+from university_communications.providers import get_provider
+
+
+def dispatch_intent(name):
+    doc = frappe.get_doc("UC Outbox", name)
+    # Consistent endpoint -> intent lock order with consent and command creation.
+    lock("UC Endpoint", doc.endpoint)
+    lock("UC Outbox", name)
+    doc.reload()
+    if doc.state != "Queued":
+        return doc.state
+    tpl = frappe.get_doc("UC Template", doc.template) if doc.template else None
+    error = eligibility(doc.endpoint, actor=doc.requested_by, template=tpl, operation=doc.operation, expires_at=doc.expires_at)
+    if tpl and template_fingerprint(tpl) != doc.template_hash:
+        error = "The template revision changed after this request was queued."
+    if doc.campaign and frappe.db.get_value("UC Campaign", doc.campaign, "state") != "Queued":
+        error = "This campaign is no longer active."
+    if error:
+        frappe.db.set_value("UC Outbox", name, {"state": "Suppressed", "reason": error})
+        return "Suppressed"
+    attempt_number = (doc.attempt_count or 0) + 1
+    attempt = frappe.get_doc({"doctype": "UC Dispatch Attempt", "attempt_key": f"{name}:{attempt_number}", "lead": doc.lead, "outbox": name, "provider_account": doc.provider_account, "attempt_number": attempt_number, "started_at": now_datetime(), "request_fingerprint": doc.payload_hash, "outcome": "Dispatching"}).insert(ignore_permissions=True)
+    frappe.db.set_value("UC Outbox", name, {"state": "Dispatching", "attempt_count": attempt_number, "lease_until": now_datetime() + timedelta(minutes=2)})
+    # The intent and attempt must survive a crash during provider submission.
+    frappe.db.commit()
+    account = frappe.get_doc("UC Provider Account", doc.provider_account)
+    try:
+        result = get_provider(account).dispatch(command_id=name, channel=doc.channel, scenario=doc.scenario)
+        state, provider_id, reason = result.state, result.provider_object_id, result.reason
+    except Exception:
+        state, provider_id, reason = "Unknown", None, "Dispatch interrupted. Reconcile this request before any new attempt."
+        frappe.log_error(title="Admissions dummy dispatch failed")
+    lock("UC Outbox", name)
+    frappe.db.set_value("UC Dispatch Attempt", attempt.name, {"completed_at": now_datetime(), "outcome": state, "provider_object_id": provider_id, "reason": reason})
+    frappe.db.set_value("UC Outbox", name, {"state": state, "provider_object_id": provider_id, "reason": reason, "lease_until": None})
+    if doc.channel == "Voice" and state == "Accepted":
+        ep = frappe.get_doc("UC Endpoint", doc.endpoint)
+        call = frappe.get_doc({"doctype": "CRM Call Log", "id": provider_id, "from": "+910000000000", "to": ep.phone_e164, "type": "Outgoing", "status": "Initiated", "telephony_medium": "Manual", "medium": "Admissions Connect dummy", "caller": doc.requested_by, "reference_doctype": "CRM Lead", "reference_docname": doc.lead, "start_time": now_datetime()}).insert(ignore_permissions=True)
+        frappe.db.set_value("UC Outbox", name, "crm_call_log", call.name)
+        frappe.get_doc({"doctype": "UC Recording Asset", "lead": doc.lead, "crm_call_log": call.name, "provider_account": doc.provider_account, "state": "Absent", "reason": "Simulated call: no real audio was captured."}).insert(ignore_permissions=True)
+    if state == "Accepted":
+        frappe.enqueue("university_communications.events.emit_dummy_receipt", name=name, queue="short", enqueue_after_commit=True)
+    return state
+
+
+def sweep():
+    """Recover missed queue publication, but never retry uncertain submissions."""
+    stale = frappe.get_all("UC Outbox", filters={"state": "Dispatching", "lease_until": ["<", now_datetime()]}, pluck="name", limit=200)
+    for name in stale:
+        lock("UC Outbox", name)
+        doc = frappe.get_doc("UC Outbox", name)
+        if doc.state == "Dispatching" and doc.lease_until and doc.lease_until < now_datetime():
+            frappe.db.set_value("UC Outbox", name, {"state": "Unknown", "reason": "Worker lease expired after submission began. Reconciliation required."})
+    for name in frappe.get_all("UC Outbox", filters={"state": "Queued"}, pluck="name", limit=200):
+        frappe.enqueue("university_communications.dispatch.dispatch_intent", name=name, queue="short", enqueue_after_commit=True)
+    # A lost simulation receipt can be recreated deterministically without resending.
+    for name in frappe.get_all("UC Outbox", filters={"state": "Accepted", "scenario": "Success"}, pluck="name", limit=200):
+        frappe.enqueue("university_communications.events.emit_dummy_receipt", name=name, queue="short", enqueue_after_commit=True)

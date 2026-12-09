@@ -1,0 +1,205 @@
+{
+  "doctype": "DocType",
+  "name": "UC Outbox",
+  "module": "University Communications",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "field_order": [
+    "idempotency_key",
+    "payload_hash",
+    "lead",
+    "provider_account",
+    "channel",
+    "endpoint",
+    "template",
+    "template_hash",
+    "operation",
+    "purpose",
+    "content",
+    "variables_json",
+    "requested_by",
+    "state",
+    "scenario",
+    "provider_object_id",
+    "attempt_count",
+    "expires_at",
+    "lease_until",
+    "reason",
+    "crm_call_log",
+    "campaign",
+    "sms_segments",
+    "sms_encoding"
+  ],
+  "fields": [
+    {
+      "fieldname": "idempotency_key",
+      "label": "Idempotency Key",
+      "fieldtype": "Data",
+      "reqd": 1,
+      "unique": 1
+    },
+    {
+      "fieldname": "payload_hash",
+      "label": "Payload Hash",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "lead",
+      "label": "Lead",
+      "fieldtype": "Link",
+      "options": "CRM Lead",
+      "reqd": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "provider_account",
+      "label": "Provider Account",
+      "fieldtype": "Link",
+      "options": "UC Provider Account",
+      "reqd": 1
+    },
+    {
+      "fieldname": "channel",
+      "label": "Channel",
+      "fieldtype": "Select",
+      "options": "WhatsApp\nSMS\nVoice",
+      "reqd": 1
+    },
+    {
+      "fieldname": "endpoint",
+      "label": "Endpoint",
+      "fieldtype": "Link",
+      "options": "UC Endpoint",
+      "reqd": 1
+    },
+    {
+      "fieldname": "template",
+      "label": "Template",
+      "fieldtype": "Link",
+      "options": "UC Template"
+    },
+    {
+      "fieldname": "template_hash",
+      "label": "Template Hash",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "operation",
+      "label": "Operation",
+      "fieldtype": "Select",
+      "options": "Template\nReply\nCall",
+      "reqd": 1
+    },
+    {
+      "fieldname": "purpose",
+      "label": "Purpose",
+      "fieldtype": "Data",
+      "default": "Admissions updates"
+    },
+    {
+      "fieldname": "content",
+      "label": "Content",
+      "fieldtype": "Text"
+    },
+    {
+      "fieldname": "variables_json",
+      "label": "Variables Json",
+      "fieldtype": "JSON"
+    },
+    {
+      "fieldname": "requested_by",
+      "label": "Requested By",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1
+    },
+    {
+      "fieldname": "state",
+      "label": "State",
+      "fieldtype": "Select",
+      "options": "Queued\nDispatching\nAccepted\nSent\nDelivered\nRead\nRinging\nCompleted\nFailed\nUnknown\nSuppressed\nCancelled",
+      "default": "Queued",
+      "search_index": 1
+    },
+    {
+      "fieldname": "scenario",
+      "label": "Scenario",
+      "fieldtype": "Select",
+      "options": "Success\nRejected\nTimeout",
+      "default": "Success"
+    },
+    {
+      "fieldname": "provider_object_id",
+      "label": "Provider Object Id",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "attempt_count",
+      "label": "Attempt Count",
+      "fieldtype": "Int"
+    },
+    {
+      "fieldname": "expires_at",
+      "label": "Expires At",
+      "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "lease_until",
+      "label": "Lease Until",
+      "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "reason",
+      "label": "Reason",
+      "fieldtype": "Small Text"
+    },
+    {
+      "fieldname": "crm_call_log",
+      "label": "Crm Call Log",
+      "fieldtype": "Link",
+      "options": "CRM Call Log"
+    },
+    {
+      "fieldname": "campaign",
+      "label": "Campaign",
+      "fieldtype": "Link",
+      "options": "UC Campaign"
+    },
+    {
+      "fieldname": "sms_segments",
+      "label": "Sms Segments",
+      "fieldtype": "Int"
+    },
+    {
+      "fieldname": "sms_encoding",
+      "label": "Sms Encoding",
+      "fieldtype": "Data"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "delete": 0,
+      "report": 1
+    },
+    {
+      "role": "Admissions Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "report": 1
+    },
+    {
+      "role": "Admissions Counsellor",
+      "read": 1
+    }
+  ],
+  "track_changes": 1,
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "title_field": null
+}

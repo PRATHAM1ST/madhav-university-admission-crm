@@ -1,0 +1,328 @@
+"""Authenticated Frappe commands for the Admissions Connect workspace."""
+from datetime import timedelta
+import json
+import re
+import uuid
+import frappe
+from frappe.utils import cint, get_datetime, now_datetime
+from university_communications.domain import CHANNELS, SCENARIOS, STAGES, fingerprint, normalize_phone, render_template, sms_segments
+from university_communications.permissions import require_staff, require_manager, require_lead, is_manager, can_access_lead
+from university_communications.policy import audit, eligibility, endpoint_for, template_fingerprint
+
+LEAD_FIELDS = ["name", "first_name", "last_name", "lead_name", "email", "mobile_no", "lead_owner", "status", "uc_programme", "uc_cycle", "uc_city", "uc_stage", "uc_priority", "uc_next_follow_up", "uc_source_label", "uc_is_demo", "modified"]
+
+
+def parse(value):
+    return frappe.parse_json(value) if isinstance(value, str) else value
+
+
+def checked_text(value, label, limit=200, required=True):
+    value = str(value or "").strip()
+    if (required and not value) or len(value) > limit:
+        frappe.throw(f"{label} must contain between {1 if required else 0} and {limit} characters.")
+    return value
+
+
+def lock(doctype, name):
+    # Only internal constant DocTypes reach this helper; values are parameterized.
+    frappe.db.sql(f"select name from `tab{doctype}` where name=%s for update", (name,))
+
+
+def public_intent(doc):
+    return {k: doc.get(k) for k in ("name", "lead", "channel", "content", "state", "reason", "creation", "crm_call_log", "sms_segments", "sms_encoding", "scenario")}
+
+
+@frappe.whitelist()
+def bootstrap():
+    require_staff()
+    return {"user": frappe.session.user, "full_name": frappe.db.get_value("User", frappe.session.user, "full_name"), "is_manager": is_manager(), "mode": "Dummy", "stages": STAGES, "site_timezone": frappe.db.get_single_value("System Settings", "time_zone"), "templates": frappe.get_list("UC Template", filters={"approval_status": "Approved"}, fields=["name", "title", "channel", "body"], limit_page_length=100), "programmes": sorted({x.uc_programme for x in frappe.get_list("CRM Lead", fields=["uc_programme"], limit_page_length=1000) if x.uc_programme})}
+
+
+@frappe.whitelist()
+def list_leads(search="", stage="", priority="", offset=0):
+    require_staff()
+    filters = {}
+    if stage:
+        filters["uc_stage"] = stage
+    if priority:
+        filters["uc_priority"] = priority
+    search = checked_text(search, "Search", 120, required=False)
+    or_filters = [["lead_name", "like", f"%{search}%"], ["uc_programme", "like", f"%{search}%"], ["mobile_no", "like", f"%{search}%"]] if search else None
+    rows = frappe.get_list("CRM Lead", fields=LEAD_FIELDS, filters=filters, or_filters=or_filters, order_by="modified desc", limit_start=max(0, cint(offset)), limit_page_length=51)
+    return {"items": rows[:50], "has_more": len(rows) > 50}
+
+
+@frappe.whitelist()
+def overview():
+    require_staff()
+    # All counts use permission-filtered SQL, rather than the browser's loaded page.
+    leads = frappe.get_list("CRM Lead", fields=["name", "uc_stage", "uc_priority", "uc_next_follow_up"], limit_page_length=10000)
+    today = now_datetime().date()
+    return {"total": len(leads), "interested": sum(x.uc_stage == "Interested" for x in leads), "applications": sum(x.uc_stage == "Application" for x in leads), "follow_ups": sum(bool(x.uc_next_follow_up and get_datetime(x.uc_next_follow_up).date() <= today) for x in leads), "high_priority": sum(x.uc_priority == "High" for x in leads), "capped": len(leads) == 10000}
+
+
+@frappe.whitelist()
+def lead_detail(name):
+    doc = require_lead(name)
+    endpoints = frappe.get_list("UC Endpoint", filters={"lead": name}, fields=["name", "channel", "mapping_status", "last_customer_message_at"], limit_page_length=20)
+    for endpoint in endpoints:
+        endpoint["blocked_reason"] = eligibility(endpoint.name, actor=frappe.session.user, operation="Call")
+        endpoint["reply_window_open"] = bool(endpoint.last_customer_message_at and get_datetime(endpoint.last_customer_message_at) + timedelta(hours=24) > now_datetime())
+    return {"lead": {k: doc.get(k) for k in LEAD_FIELDS}, "endpoints": endpoints, "outbox": frappe.get_list("UC Outbox", filters={"lead": name}, fields=["name", "channel", "content", "state", "reason", "creation", "crm_call_log", "scenario", "sms_segments"], order_by="creation asc", limit_page_length=100), "incoming": frappe.get_list("UC Provider Event", filters={"lead": name, "event_type": "Incoming"}, fields=["name", "channel", "content", "creation"], order_by="creation asc", limit_page_length=100), "notes": frappe.get_all("Comment", filters={"reference_doctype": "CRM Lead", "reference_name": name, "comment_type": "Comment"}, fields=["name", "content", "creation", "comment_by"], order_by="creation desc", limit=50), "tasks": frappe.get_all("ToDo", filters={"reference_type": "CRM Lead", "reference_name": name, "status": "Open"}, fields=["name", "description", "date", "allocated_to", "status"], order_by="date asc", limit=100)}
+
+
+@frappe.whitelist(methods=["POST"])
+def create_lead(first_name, programme, phone, last_name="", email="", city="", cycle="2027–28", source="Manual enquiry", source_key=None):
+    require_staff()
+    first_name = checked_text(first_name, "First name", 80)
+    programme = checked_text(programme, "Programme", 120)
+    try:
+        phone = normalize_phone(phone)
+    except ValueError as exc:
+        frappe.throw(str(exc))
+    email = checked_text(email, "Email", 140, required=False)
+    if email and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+        frappe.throw("Enter a valid email address.")
+    source_key = checked_text(source_key or str(uuid.uuid4()), "Intake identity", 100)
+    existing = frappe.db.get_value("CRM Lead", {"uc_source_key": source_key})
+    if existing:
+        return {"name": require_lead(existing).name, "existing": True}
+    status = frappe.db.get_value("CRM Lead Status", {"lead_status": "New"}) or frappe.db.get_value("CRM Lead Status", {}, "name")
+    doc = frappe.get_doc({"doctype": "CRM Lead", "first_name": first_name, "last_name": checked_text(last_name, "Last name", 80, required=False), "email": email, "mobile_no": phone, "lead_owner": frappe.session.user, "status": status, "uc_programme": programme, "uc_cycle": checked_text(cycle, "Admission cycle", 40), "uc_city": checked_text(city, "City", 80, required=False), "uc_stage": "New", "uc_priority": "Normal", "uc_source_key": source_key, "uc_source_label": checked_text(source, "Source", 80)})
+    doc.insert()
+    create_endpoints(doc)
+    audit("Lead created", lead=doc.name, target=doc.name)
+    return {"name": doc.name, "existing": False}
+
+
+def create_endpoints(lead):
+    for channel in CHANNELS:
+        account = frappe.db.get_value("UC Provider Account", {"account_key": "dummy-" + channel.lower()})
+        key = fingerprint({"lead": lead.name, "account": account, "identity": lead.mobile_no})
+        if not frappe.db.exists("UC Endpoint", {"identity_key": key}):
+            frappe.get_doc({"doctype": "UC Endpoint", "identity_key": key, "lead": lead.name, "provider_account": account, "channel": channel, "identity_type": "E164", "external_identity": lead.mobile_no, "phone_e164": lead.mobile_no, "mapping_status": "Verified"}).insert(ignore_permissions=True)
+
+
+@frappe.whitelist(methods=["POST"])
+def update_lead(name, stage=None, priority=None, assigned_to=None):
+    doc = require_lead(name, write=True)
+    if stage is not None:
+        if stage not in STAGES:
+            frappe.throw("Choose a valid admission stage.")
+        doc.uc_stage = stage
+    if priority is not None:
+        if priority not in ("Normal", "High"):
+            frappe.throw("Choose a valid priority.")
+        doc.uc_priority = priority
+    if assigned_to and assigned_to != doc.lead_owner:
+        require_manager()
+        if not frappe.db.get_value("User", assigned_to, "enabled") or not ({"Admissions Counsellor", "Admissions Manager"} & set(frappe.get_roles(assigned_to))):
+            frappe.throw("Choose an active admissions team member.")
+        doc.lead_owner = assigned_to
+        # Move open follow-up responsibility without creating duplicate tasks.
+        frappe.db.sql("update `tabToDo` set allocated_to=%s where reference_type='CRM Lead' and reference_name=%s and status='Open'", (assigned_to, name))
+    doc.save()
+    audit("Lead updated", lead=name, target=name, reason=f"Stage: {doc.uc_stage}; priority: {doc.uc_priority}; assigned to: {doc.lead_owner}")
+    return {"name": name}
+
+
+@frappe.whitelist()
+def team_members():
+    require_manager()
+    return frappe.db.sql("select distinct u.name, u.full_name from `tabUser` u join `tabHas Role` r on r.parent=u.name where u.enabled=1 and r.role in ('Admissions Counsellor','Admissions Manager') order by u.full_name", as_dict=True)
+
+
+@frappe.whitelist(methods=["POST"])
+def add_note(lead, content, follow_up=None):
+    doc = require_lead(lead, write=True)
+    content = checked_text(content, "Note", 2000)
+    # Store escaped plain text in Frappe's rich-text Comment field.
+    import html
+    comment = doc.add_comment("Comment", html.escape(content))
+    if follow_up:
+        due = get_datetime(follow_up)
+        if due <= now_datetime():
+            frappe.throw("Choose a follow-up time in the future.")
+        frappe.get_doc({"doctype": "ToDo", "allocated_to": doc.lead_owner, "description": html.escape(content), "reference_type": "CRM Lead", "reference_name": lead, "date": due.date(), "status": "Open"}).insert(ignore_permissions=True)
+        doc.uc_next_follow_up = due
+        doc.save()
+    return {"name": comment.name}
+
+
+@frappe.whitelist(methods=["POST"])
+def complete_task(name):
+    task = frappe.get_doc("ToDo", name)
+    if task.reference_type != "CRM Lead":
+        frappe.throw("This task is not an admissions follow-up.")
+    doc = require_lead(task.reference_name, write=True)
+    task.status = "Closed"
+    task.save(ignore_permissions=True)
+    pending = frappe.db.get_value("ToDo", {"reference_type": "CRM Lead", "reference_name": doc.name, "status": "Open"}, "date", order_by="date asc")
+    doc.uc_next_follow_up = get_datetime(pending) if pending else None
+    doc.save()
+    return {"name": name}
+
+
+@frappe.whitelist(methods=["POST"])
+def record_consent(lead, channel, action, evidence, event_key=None):
+    require_lead(lead, write=True)
+    if channel not in CHANNELS or action not in ("Grant", "Revoke"):
+        frappe.throw("Choose a valid channel and consent action.")
+    evidence = checked_text(evidence, "Consent evidence", 1000)
+    endpoint = endpoint_for(lead, channel)
+    if not endpoint:
+        frappe.throw("A verified recipient is required.")
+    lock("UC Endpoint", endpoint)
+    key = checked_text(event_key or str(uuid.uuid4()), "Evidence key", 100)
+    existing = frappe.db.get_value("UC Consent Event", {"evidence_key": key}, ["name", "lead", "channel", "action", "evidence"], as_dict=True)
+    if existing:
+        if (existing.lead, existing.channel, existing.action, existing.evidence) != (lead, channel, action, evidence):
+            frappe.throw("This evidence key already belongs to a different consent event.")
+        return {"name": existing.name}
+    event = frappe.get_doc({"doctype": "UC Consent Event", "evidence_key": key, "lead": lead, "endpoint": endpoint, "channel": channel, "action": action, "evidence": evidence, "occurred_at": now_datetime(), "recorded_by": frappe.session.user}).insert(ignore_permissions=True)
+    key = fingerprint({"endpoint": endpoint, "purpose": "Admissions updates"})
+    suppression = frappe.db.get_value("UC Suppression", {"scope_key": key})
+    if suppression:
+        frappe.db.set_value("UC Suppression", suppression, {"active": int(action == "Revoke"), "reason": evidence, "effective_at": now_datetime()})
+    elif action == "Revoke":
+        frappe.get_doc({"doctype": "UC Suppression", "scope_key": key, "lead": lead, "endpoint": endpoint, "channel": channel, "active": 1, "reason": evidence, "effective_at": now_datetime()}).insert(ignore_permissions=True)
+    if action == "Revoke":
+        frappe.db.sql("update `tabUC Outbox` set state='Suppressed', reason=%s where endpoint=%s and state='Queued'", ("Recipient opted out before dispatch.", endpoint))
+    audit("Consent " + action.lower(), lead=lead, target=event.name, reason=evidence)
+    return {"name": event.name}
+
+
+@frappe.whitelist(methods=["POST"])
+def send_message(lead, channel, idempotency_key, template=None, content="", operation="Template", scenario="Success"):
+    require_lead(lead, write=True)
+    return queue_intent(lead, channel, idempotency_key, template=template, content=content, operation=operation, scenario=scenario)
+
+
+def queue_intent(lead, channel, idempotency_key, *, template=None, content="", operation="Template", scenario="Success", campaign=None, actor=None):
+    actor = actor or frappe.session.user
+    if channel not in CHANNELS or scenario not in SCENARIOS or operation not in ("Template", "Reply", "Call"):
+        frappe.throw("Invalid communication request.")
+    if (channel == "Voice") != (operation == "Call"):
+        frappe.throw("Voice requires a call request; messages require WhatsApp or SMS.")
+    key = checked_text(idempotency_key, "Idempotency key", 100)
+    # Namespaced by actor; a key cannot reveal another user's command.
+    key = fingerprint({"actor": actor, "key": key})
+    payload = {"lead": lead, "channel": channel, "template": template or None, "content": content or "", "operation": operation, "scenario": scenario, "campaign": campaign}
+    payload_hash = fingerprint(payload)
+    endpoint = endpoint_for(lead, channel)
+    if not endpoint:
+        frappe.throw("This lead has no verified channel recipient.")
+    # Serializes duplicate commands and consent changes for this endpoint.
+    lock("UC Endpoint", endpoint)
+    old = frappe.db.get_value("UC Outbox", {"idempotency_key": key})
+    if old:
+        old = frappe.get_doc("UC Outbox", old)
+        if old.payload_hash != payload_hash:
+            frappe.throw("This request key was already used with different content.")
+        return public_intent(old)
+    tpl = frappe.get_doc("UC Template", template) if template else None
+    error = eligibility(endpoint, actor=actor, template=tpl, operation=operation)
+    if error:
+        frappe.throw(error)
+    variables = {}
+    if operation == "Template":
+        record = frappe.get_doc("CRM Lead", lead)
+        import string
+        names = {n for _, n, _, _ in string.Formatter().parse(tpl.body) if n is not None}
+        values = {"first_name": record.first_name, "programme": record.uc_programme}
+        try:
+            content = render_template(tpl.body, {k: values.get(k) for k in names})
+        except ValueError as exc:
+            frappe.throw(str(exc))
+        variables = {k: values[k] for k in names}
+    elif operation == "Reply":
+        content = checked_text(content, "Message", 2000)
+    else:
+        content = "Simulated counsellor call"
+    ep = frappe.get_doc("UC Endpoint", endpoint)
+    segments = sms_segments(content) if channel == "SMS" else {}
+    doc = frappe.get_doc({"doctype": "UC Outbox", "idempotency_key": key, "payload_hash": payload_hash, "lead": lead, "provider_account": ep.provider_account, "endpoint": endpoint, "channel": channel, "template": template, "template_hash": template_fingerprint(tpl) if tpl else None, "operation": operation, "content": content, "variables_json": json.dumps(variables), "requested_by": actor, "state": "Queued", "scenario": scenario, "expires_at": now_datetime() + timedelta(hours=24), "campaign": campaign, "sms_segments": segments.get("segments"), "sms_encoding": segments.get("encoding")}).insert(ignore_permissions=True)
+    frappe.enqueue("university_communications.dispatch.dispatch_intent", name=doc.name, queue="short", enqueue_after_commit=True)
+    return public_intent(doc)
+
+
+@frappe.whitelist(methods=["POST"])
+def cancel_intent(name):
+    doc = frappe.get_doc("UC Outbox", name)
+    require_lead(doc.lead, write=True)
+    lock("UC Outbox", name)
+    doc.reload()
+    if doc.state != "Queued":
+        frappe.throw("Only a queued request can be cancelled. This request may already have been submitted.")
+    frappe.db.set_value("UC Outbox", name, {"state": "Cancelled", "reason": "Cancelled by " + frappe.session.user})
+    audit("Intent cancelled", lead=doc.lead, target=name)
+    return {"name": name, "state": "Cancelled"}
+
+
+@frappe.whitelist(methods=["POST"])
+def simulate_receipt(name, status, event_key=None):
+    from university_communications.events import apply_receipt
+    doc = frappe.get_doc("UC Outbox", name)
+    require_lead(doc.lead, write=True)
+    return apply_receipt(name, status, event_key or str(uuid.uuid4()))
+
+
+@frappe.whitelist(methods=["POST"])
+def simulate_incoming(lead, content, event_key=None):
+    require_lead(lead, write=True)
+    endpoint = endpoint_for(lead, "WhatsApp")
+    if not endpoint:
+        frappe.throw("A verified WhatsApp recipient is required.")
+    ep = frappe.get_doc("UC Endpoint", endpoint)
+    if frappe.db.get_value("UC Provider Account", ep.provider_account, "provider") != "Dummy":
+        frappe.throw("Simulation is only available for dummy providers.")
+    lock("UC Endpoint", endpoint)
+    content = checked_text(content, "Incoming message", 2000)
+    digest = fingerprint({"lead": lead, "content": content})
+    key = fingerprint({"account": ep.provider_account, "key": event_key or str(uuid.uuid4())})
+    old = frappe.db.get_value("UC Provider Event", {"event_key": key}, ["name", "payload_hash"], as_dict=True)
+    if old:
+        if old.payload_hash != digest:
+            frappe.throw("Event key reused with different content.")
+        return {"name": old.name}
+    doc = frappe.get_doc({"doctype": "UC Provider Event", "event_key": key, "lead": lead, "provider_account": ep.provider_account, "channel": "WhatsApp", "event_type": "Incoming", "content": content, "payload_hash": digest, "occurred_at": now_datetime(), "processing_state": "Processed"}).insert(ignore_permissions=True)
+    frappe.db.set_value("UC Endpoint", endpoint, "last_customer_message_at", now_datetime())
+    # A reply does not grant or restore consent. An explicit stop revokes it.
+    if content.strip().casefold() in {"stop", "unsubscribe", "opt out"}:
+        record_consent(lead, "WhatsApp", "Revoke", "Simulated inbound opt-out: " + content, "inbound-" + doc.name)
+    return {"name": doc.name}
+
+
+@frappe.whitelist()
+def communication_log(channel=None):
+    require_staff()
+    filters = {"channel": channel} if channel in CHANNELS else {}
+    rows = frappe.get_list("UC Outbox", filters=filters, fields=["name", "lead", "channel", "content", "state", "reason", "creation", "crm_call_log", "scenario"], order_by="creation desc", limit_page_length=100)
+    for row in rows:
+        row["lead_name"] = frappe.db.get_value("CRM Lead", row.lead, "lead_name")
+    return rows
+
+
+@frappe.whitelist()
+def provider_health():
+    require_manager()
+    accounts = frappe.get_all("UC Provider Account", fields=["name", "title", "channel", "provider", "enabled"])
+    for account in accounts:
+        account["queued"] = frappe.db.count("UC Outbox", {"provider_account": account.name, "state": "Queued"})
+        account["unknown"] = frappe.db.count("UC Outbox", {"provider_account": account.name, "state": "Unknown"})
+        account["failed"] = frappe.db.count("UC Outbox", {"provider_account": account.name, "state": "Failed"})
+        account["oldest_queued"] = frappe.db.get_value("UC Outbox", {"provider_account": account.name, "state": "Queued"}, "creation", order_by="creation asc")
+        account["actual_cost"] = None
+    return accounts
+
+
+@frappe.whitelist(methods=["POST"])
+def set_provider_enabled(name, enabled):
+    require_manager()
+    doc = frappe.get_doc("UC Provider Account", name)
+    if doc.provider != "Dummy":
+        frappe.throw("Only dummy providers are supported.")
+    doc.enabled = cint(enabled)
+    doc.save()
+    audit("Provider enabled" if doc.enabled else "Provider paused", target=name)
+    return {"name": name, "enabled": doc.enabled}

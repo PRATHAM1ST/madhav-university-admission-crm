@@ -1,0 +1,113 @@
+{
+  "doctype": "DocType",
+  "name": "UC Campaign",
+  "module": "University Communications",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "field_order": [
+    "campaign_key",
+    "title",
+    "template",
+    "template_hash",
+    "state",
+    "audience_json",
+    "audience_snapshot_hash",
+    "eligible_count",
+    "excluded_count",
+    "created_by",
+    "approved_by",
+    "approved_at"
+  ],
+  "fields": [
+    {
+      "fieldname": "campaign_key",
+      "label": "Campaign Key",
+      "fieldtype": "Data",
+      "reqd": 1,
+      "unique": 1
+    },
+    {
+      "fieldname": "title",
+      "label": "Title",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "template",
+      "label": "Template",
+      "fieldtype": "Link",
+      "options": "UC Template",
+      "reqd": 1
+    },
+    {
+      "fieldname": "template_hash",
+      "label": "Template Hash",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "state",
+      "label": "State",
+      "fieldtype": "Select",
+      "options": "Draft\nPreview\nApproved\nQueued\nStopped",
+      "default": "Draft"
+    },
+    {
+      "fieldname": "audience_json",
+      "label": "Audience Json",
+      "fieldtype": "JSON"
+    },
+    {
+      "fieldname": "audience_snapshot_hash",
+      "label": "Audience Snapshot Hash",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "eligible_count",
+      "label": "Eligible Count",
+      "fieldtype": "Int"
+    },
+    {
+      "fieldname": "excluded_count",
+      "label": "Excluded Count",
+      "fieldtype": "Int"
+    },
+    {
+      "fieldname": "created_by",
+      "label": "Created By",
+      "fieldtype": "Link",
+      "options": "User"
+    },
+    {
+      "fieldname": "approved_by",
+      "label": "Approved By",
+      "fieldtype": "Link",
+      "options": "User"
+    },
+    {
+      "fieldname": "approved_at",
+      "label": "Approved At",
+      "fieldtype": "Datetime"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "delete": 0,
+      "report": 1
+    },
+    {
+      "role": "Admissions Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "report": 1
+    }
+  ],
+  "track_changes": 1,
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "title_field": "title"
+}

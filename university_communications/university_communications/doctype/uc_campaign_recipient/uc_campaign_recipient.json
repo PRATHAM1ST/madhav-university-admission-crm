@@ -1,0 +1,85 @@
+{
+  "doctype": "DocType",
+  "name": "UC Campaign Recipient",
+  "module": "University Communications",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "field_order": [
+    "recipient_key",
+    "campaign",
+    "lead",
+    "endpoint",
+    "eligibility_state",
+    "decision_reason",
+    "outbox"
+  ],
+  "fields": [
+    {
+      "fieldname": "recipient_key",
+      "label": "Recipient Key",
+      "fieldtype": "Data",
+      "reqd": 1,
+      "unique": 1
+    },
+    {
+      "fieldname": "campaign",
+      "label": "Campaign",
+      "fieldtype": "Link",
+      "options": "UC Campaign",
+      "reqd": 1
+    },
+    {
+      "fieldname": "lead",
+      "label": "Lead",
+      "fieldtype": "Link",
+      "options": "CRM Lead",
+      "reqd": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "endpoint",
+      "label": "Endpoint",
+      "fieldtype": "Link",
+      "options": "UC Endpoint"
+    },
+    {
+      "fieldname": "eligibility_state",
+      "label": "Eligibility State",
+      "fieldtype": "Select",
+      "options": "Eligible\nSuppressed\nInvalid",
+      "reqd": 1
+    },
+    {
+      "fieldname": "decision_reason",
+      "label": "Decision Reason",
+      "fieldtype": "Small Text"
+    },
+    {
+      "fieldname": "outbox",
+      "label": "Outbox",
+      "fieldtype": "Link",
+      "options": "UC Outbox"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "delete": 0,
+      "report": 1
+    },
+    {
+      "role": "Admissions Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "report": 1
+    }
+  ],
+  "track_changes": 1,
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "title_field": null
+}
