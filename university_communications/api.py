@@ -7,7 +7,7 @@ import frappe
 from frappe.utils import cint, get_datetime, now_datetime
 from university_communications.domain import CHANNELS, SCENARIOS, STAGES, fingerprint, normalize_phone, render_template, sms_segments
 from university_communications.permissions import require_staff, require_manager, require_lead, is_manager, can_access_lead
-from university_communications.policy import audit, eligibility, endpoint_for, template_fingerprint
+from university_communications.policy import audit, eligibility, endpoint_for, has_contact_consent, template_fingerprint
 
 LEAD_FIELDS = ["name", "first_name", "last_name", "lead_name", "email", "mobile_no", "lead_owner", "status", "uc_programme", "uc_cycle", "uc_city", "uc_stage", "uc_priority", "uc_next_follow_up", "uc_source_label", "uc_is_demo", "modified"]
 
@@ -39,16 +39,18 @@ def bootstrap():
 
 
 @frappe.whitelist()
-def list_leads(search="", stage="", priority="", offset=0):
+def list_leads(search="", stage="", priority="", offset=0, followups=0):
     require_staff()
     filters = {}
     if stage:
         filters["uc_stage"] = stage
     if priority:
         filters["uc_priority"] = priority
+    if cint(followups):
+        filters["uc_next_follow_up"] = ["is", "set"]
     search = checked_text(search, "Search", 120, required=False)
     or_filters = [["lead_name", "like", f"%{search}%"], ["uc_programme", "like", f"%{search}%"], ["mobile_no", "like", f"%{search}%"]] if search else None
-    rows = frappe.get_list("CRM Lead", fields=LEAD_FIELDS, filters=filters, or_filters=or_filters, order_by="modified desc", limit_start=max(0, cint(offset)), limit_page_length=51)
+    rows = frappe.get_list("CRM Lead", fields=LEAD_FIELDS, filters=filters, or_filters=or_filters, order_by="uc_next_follow_up asc" if cint(followups) else "modified desc", limit_start=max(0, cint(offset)), limit_page_length=51)
     return {"items": rows[:50], "has_more": len(rows) > 50}
 
 
@@ -67,8 +69,9 @@ def lead_detail(name):
     endpoints = frappe.get_list("UC Endpoint", filters={"lead": name}, fields=["name", "channel", "mapping_status", "last_customer_message_at"], limit_page_length=20)
     for endpoint in endpoints:
         endpoint["blocked_reason"] = eligibility(endpoint.name, actor=frappe.session.user, operation="Call")
+        endpoint["has_consent"] = has_contact_consent(endpoint.name)
         endpoint["reply_window_open"] = bool(endpoint.last_customer_message_at and get_datetime(endpoint.last_customer_message_at) + timedelta(hours=24) > now_datetime())
-    return {"lead": {k: doc.get(k) for k in LEAD_FIELDS}, "endpoints": endpoints, "outbox": frappe.get_list("UC Outbox", filters={"lead": name}, fields=["name", "channel", "content", "state", "reason", "creation", "crm_call_log", "scenario", "sms_segments"], order_by="creation asc", limit_page_length=100), "incoming": frappe.get_list("UC Provider Event", filters={"lead": name, "event_type": "Incoming"}, fields=["name", "channel", "content", "creation"], order_by="creation asc", limit_page_length=100), "notes": frappe.get_all("Comment", filters={"reference_doctype": "CRM Lead", "reference_name": name, "comment_type": "Comment"}, fields=["name", "content", "creation", "comment_by"], order_by="creation desc", limit=50), "tasks": frappe.get_all("ToDo", filters={"reference_type": "CRM Lead", "reference_name": name, "status": "Open"}, fields=["name", "description", "date", "allocated_to", "status"], order_by="date asc", limit=100)}
+    return {"lead": {k: doc.get(k) for k in LEAD_FIELDS}, "endpoints": endpoints, "outbox": frappe.get_list("UC Outbox", filters={"lead": name}, fields=["name", "channel", "content", "state", "reason", "creation", "crm_call_log", "scenario", "sms_segments"], order_by="creation desc", limit_page_length=100), "incoming": frappe.get_list("UC Provider Event", filters={"lead": name, "event_type": "Incoming"}, fields=["name", "channel", "content", "creation"], order_by="creation desc", limit_page_length=100), "notes": frappe.get_all("Comment", filters={"reference_doctype": "CRM Lead", "reference_name": name, "comment_type": "Comment"}, fields=["name", "content", "creation", "comment_by"], order_by="creation desc", limit=50), "tasks": frappe.get_all("ToDo", filters={"reference_type": "CRM Lead", "reference_name": name, "status": "Open", "uc_follow_up": 1}, fields=["name", "description", "date", "uc_due_at", "allocated_to", "status"], order_by="uc_due_at asc", limit=100)}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -143,8 +146,8 @@ def add_note(lead, content, follow_up=None):
         due = get_datetime(follow_up)
         if due <= now_datetime():
             frappe.throw("Choose a follow-up time in the future.")
-        frappe.get_doc({"doctype": "ToDo", "allocated_to": doc.lead_owner, "description": html.escape(content), "reference_type": "CRM Lead", "reference_name": lead, "date": due.date(), "status": "Open"}).insert(ignore_permissions=True)
-        doc.uc_next_follow_up = due
+        frappe.get_doc({"doctype": "ToDo", "allocated_to": doc.lead_owner, "description": html.escape(content), "reference_type": "CRM Lead", "reference_name": lead, "date": due.date(), "status": "Open", "uc_follow_up": 1, "uc_due_at": due}).insert(ignore_permissions=True)
+        doc.uc_next_follow_up = frappe.db.get_value("ToDo", {"reference_type": "CRM Lead", "reference_name": lead, "status": "Open", "uc_follow_up": 1}, "uc_due_at", order_by="uc_due_at asc")
         doc.save()
     return {"name": comment.name}
 
@@ -152,12 +155,12 @@ def add_note(lead, content, follow_up=None):
 @frappe.whitelist(methods=["POST"])
 def complete_task(name):
     task = frappe.get_doc("ToDo", name)
-    if task.reference_type != "CRM Lead":
+    if task.reference_type != "CRM Lead" or not task.uc_follow_up:
         frappe.throw("This task is not an admissions follow-up.")
     doc = require_lead(task.reference_name, write=True)
     task.status = "Closed"
     task.save(ignore_permissions=True)
-    pending = frappe.db.get_value("ToDo", {"reference_type": "CRM Lead", "reference_name": doc.name, "status": "Open"}, "date", order_by="date asc")
+    pending = frappe.db.get_value("ToDo", {"reference_type": "CRM Lead", "reference_name": doc.name, "status": "Open", "uc_follow_up": 1}, "uc_due_at", order_by="uc_due_at asc")
     doc.uc_next_follow_up = get_datetime(pending) if pending else None
     doc.save()
     return {"name": name}
@@ -296,7 +299,7 @@ def simulate_incoming(lead, content, event_key=None):
 @frappe.whitelist()
 def communication_log(channel=None):
     require_staff()
-    filters = {"channel": channel} if channel in CHANNELS else {}
+    filters = {"channel": channel} if channel in CHANNELS else {"channel": ["in", ["WhatsApp", "SMS"]]} if channel == "Messages" else {}
     rows = frappe.get_list("UC Outbox", filters=filters, fields=["name", "lead", "channel", "content", "state", "reason", "creation", "crm_call_log", "scenario"], order_by="creation desc", limit_page_length=100)
     for row in rows:
         row["lead_name"] = frappe.db.get_value("CRM Lead", row.lead, "lead_name")

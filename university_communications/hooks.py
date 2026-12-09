@@ -10,6 +10,7 @@ after_install = "university_communications.install.after_install"
 after_migrate = "university_communications.install.after_migrate"
 website_route_rules = [{"from_route": "/admissions/<path:app_path>", "to_route": "admissions"}]
 scheduler_events = {"cron": {"* * * * *": ["university_communications.dispatch.sweep"]}}
+doc_events = {"CRM Lead": {"validate": "university_communications.permissions.validate_lead"}}
 
 permission_query_conditions = {
     "CRM Lead": "university_communications.permissions.lead_query",

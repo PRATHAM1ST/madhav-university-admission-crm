@@ -66,7 +66,8 @@ def preview_campaign(name):
     frappe.db.delete("UC Campaign Recipient", {"campaign": name})
     for row in preview:
         frappe.get_doc({"doctype": "UC Campaign Recipient", "recipient_key": fingerprint({"campaign": name, "lead": row["lead"]}), "campaign": name, **row}).insert(ignore_permissions=True)
-    return {"name": name, "items": preview, "eligible_count": doc.eligible_count, "excluded_count": doc.excluded_count, "body": tpl.body, "snapshot_hash": doc.audience_snapshot_hash, "cost": None}
+    items = [{**row, "lead_name": frappe.db.get_value("CRM Lead", row["lead"], "lead_name")} for row in preview]
+    return {"name": name, "items": items, "eligible_count": doc.eligible_count, "excluded_count": doc.excluded_count, "body": tpl.body, "snapshot_hash": doc.audience_snapshot_hash, "cost": None}
 
 
 @frappe.whitelist(methods=["POST"])

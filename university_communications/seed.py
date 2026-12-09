@@ -16,6 +16,8 @@ def seed_demo():
         frappe.throw("UC_DEMO_PASSWORD is required to create demo users.")
     frappe.set_user("Administrator")
     frappe.db.set_single_value("System Settings", "time_zone", "Asia/Kolkata")
+    frappe.db.set_single_value("System Settings", "setup_complete", 1)
+    frappe.db.set_single_value("System Settings", "country", "India")
     seed_configuration()
     for email, first, last, role, crm_role in [
         ("counsellor@example.test", "Neha", "Shah", "Admissions Counsellor", "Sales User"),
@@ -55,7 +57,7 @@ def seed_demo():
             frappe.db.set_value("UC Endpoint", ep, "last_customer_message_at", now_datetime() - timedelta(hours=1))
             frappe.get_doc({"doctype": "UC Provider Event", "event_key": fingerprint({"seed": key}), "lead": doc.name, "provider_account": frappe.db.get_value("UC Endpoint", ep, "provider_account"), "channel": "WhatsApp", "event_type": "Incoming", "content": "Hi! Could you share the campus visit details? I would like to come with my parents.", "payload_hash": fingerprint({"seed": key}), "occurred_at": now_datetime() - timedelta(hours=1)}).insert(ignore_permissions=True)
         if i < 5:
-            frappe.get_doc({"doctype": "ToDo", "allocated_to": doc.lead_owner, "description": "Discuss programme options and confirm the next step.", "reference_type": "CRM Lead", "reference_name": doc.name, "date": doc.uc_next_follow_up.date(), "status": "Open"}).insert(ignore_permissions=True)
+            frappe.get_doc({"doctype": "ToDo", "allocated_to": doc.lead_owner, "description": "Discuss programme options and confirm the next step.", "reference_type": "CRM Lead", "reference_name": doc.name, "date": doc.uc_next_follow_up.date(), "status": "Open", "uc_follow_up": 1, "uc_due_at": doc.uc_next_follow_up}).insert(ignore_permissions=True)
     if not frappe.db.exists("UC Campaign", {"campaign_key": "demo-campus-visit"}):
         import json
         leads = frappe.get_all("CRM Lead", filters={"uc_is_demo": 1}, pluck="name", limit=12)

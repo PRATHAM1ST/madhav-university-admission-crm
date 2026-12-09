@@ -4,6 +4,7 @@ __pycache__/
 .venv/
 *.egg-info/
 node_modules/
+university_communications/public/admissions/
 tmp/
 .playwright-mcp/
 reference-site.png

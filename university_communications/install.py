@@ -26,6 +26,9 @@ def after_migrate():
         {"fieldname": "uc_source_key", "label": "Intake identity", "fieldtype": "Data", "unique": 1, "read_only": 1, "insert_after": "uc_next_follow_up"},
         {"fieldname": "uc_source_label", "label": "Enquiry source", "fieldtype": "Data", "insert_after": "uc_source_key"},
         {"fieldname": "uc_is_demo", "label": "Fictional demo record", "fieldtype": "Check", "read_only": 1, "insert_after": "uc_source_label"},
+    ], "ToDo": [
+        {"fieldname": "uc_follow_up", "label": "Admissions follow-up", "fieldtype": "Check", "read_only": 1},
+        {"fieldname": "uc_due_at", "label": "Admissions due time", "fieldtype": "Datetime", "read_only": 1},
     ]}, update=True)
     for dt, columns in [("UC Outbox", ["state", "creation"]), ("UC Endpoint", ["lead", "channel"]), ("UC Consent Event", ["endpoint", "creation"]), ("UC Provider Event", ["lead", "creation"]), ("UC Campaign Recipient", ["campaign", "lead"])]:
         frappe.db.add_index(dt, columns)

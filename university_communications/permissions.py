@@ -77,6 +77,18 @@ def call_permission(doc, user=None, permission_type=None, **kwargs):
     return None
 
 
+def validate_lead(doc, method=None):
+    if doc.is_new():
+        if not is_manager() and doc.lead_owner != frappe.session.user:
+            frappe.throw("Only managers can assign an enquiry to another user.", frappe.PermissionError)
+        return
+    previous = doc.get_doc_before_save()
+    if previous and doc.lead_owner != previous.lead_owner and not is_manager():
+        frappe.throw("Only managers can reassign an enquiry.", frappe.PermissionError)
+    if previous and doc.mobile_no != previous.mobile_no and frappe.db.exists("UC Endpoint", {"lead": doc.name}):
+        frappe.throw("This lead has verified communication endpoints. Phone changes require recipient review; create a separate enquiry until that workflow is implemented.")
+
+
 # Frappe resolves hook functions by dotted path; bind the DocType in each closure.
 for _doctype in ("UC Endpoint", "UC Consent Event", "UC Suppression", "UC Outbox", "UC Dispatch Attempt", "UC Provider Event", "UC Recording Asset", "UC Access Audit"):
     globals()["related_query_" + _doctype.lower().replace(" ", "_")] = lambda user=None, doctype=_doctype: related_query(doctype, user)

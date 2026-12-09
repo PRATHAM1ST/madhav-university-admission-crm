@@ -51,4 +51,6 @@ def project_status(current, incoming, channel):
         return current
     if incoming == "Failed":
         return current if current in {"Delivered", "Read", "Completed"} else incoming
+    if current == "Failed" and incoming not in {"Delivered", "Read", "Completed"}:
+        return current
     return incoming if ranks.get(incoming, 0) > ranks.get(current, 0) else current

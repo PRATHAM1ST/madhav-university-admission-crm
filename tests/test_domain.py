@@ -26,6 +26,7 @@ class DomainTests(unittest.TestCase):
         self.assertEqual(project_status("Read", "Sent", "WhatsApp"), "Read")
         self.assertEqual(project_status("Failed", "Delivered", "WhatsApp"), "Delivered")
         self.assertEqual(project_status("Delivered", "Failed", "WhatsApp"), "Delivered")
+        self.assertEqual(project_status("Failed", "Sent", "WhatsApp"), "Failed")
         with self.assertRaises(ValueError):
             project_status("Delivered", "Read", "SMS")
 

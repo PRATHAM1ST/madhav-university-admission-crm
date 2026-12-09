@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd /home/frappe/frappe-bench
+git config --global --add safe.directory /workspace
 export PATH="/home/frappe/.nvm/versions/node/v22.23.4/bin:$PATH"
+if [ ! -f /workspace/university_communications/public/admissions/app.js ]; then
+  frontend_dir=$(mktemp -d)
+  cp -r /workspace/frontend/src /workspace/frontend/package*.json /workspace/frontend/*.config.js "$frontend_dir/"
+  npm --prefix "$frontend_dir" ci --no-audit --no-fund
+  UC_FRONTEND_OUT=/workspace/university_communications/public/admissions npm --prefix "$frontend_dir" run build
+fi
 printf '%s\n' frappe > sites/apps.txt
 if [ ! -f apps/crm/crm/__init__.py ]; then
   bench get-app --branch v1.92.0 https://github.com/frappe/crm.git

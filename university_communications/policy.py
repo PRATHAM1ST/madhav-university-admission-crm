@@ -13,6 +13,13 @@ def endpoint_for(lead, channel):
     return frappe.db.get_value("UC Endpoint", {"lead": lead, "channel": channel, "mapping_status": "Verified"}, "name")
 
 
+def has_contact_consent(endpoint_name):
+    if frappe.db.exists("UC Suppression", {"endpoint": endpoint_name, "active": 1}):
+        return False
+    evidence = frappe.get_all("UC Consent Event", filters={"endpoint": endpoint_name, "purpose": "Admissions updates"}, fields=["action"], order_by="creation desc, name desc", limit=1)
+    return bool(evidence and evidence[0].action == "Grant")
+
+
 def eligibility(endpoint_name, *, actor=None, template=None, operation="Template", expires_at=None):
     endpoint = frappe.get_doc("UC Endpoint", endpoint_name)
     if actor and (not frappe.db.get_value("User", actor, "enabled") or not can_access_lead(endpoint.lead, actor)):
@@ -26,8 +33,7 @@ def eligibility(endpoint_name, *, actor=None, template=None, operation="Template
         return "This request has expired."
     if frappe.db.exists("UC Suppression", {"endpoint": endpoint.name, "active": 1}):
         return "Contact is paused: this recipient has opted out."
-    grant = frappe.get_all("UC Consent Event", filters={"endpoint": endpoint.name, "purpose": "Admissions updates"}, fields=["action"], order_by="creation desc, name desc", limit=1)
-    if not grant or grant[0].action != "Grant":
+    if not has_contact_consent(endpoint.name):
         return "Record consent for admissions updates before contacting this recipient."
     if operation == "Reply":
         if endpoint.channel != "WhatsApp":

@@ -11,8 +11,8 @@ Unassigned lead and related-record access; replay with conflicting payload; revo
 
 ## Tasks
 
-- [ ] Runtime and schema: package/hooks, native custom fields, UC DocTypes, reproducible Docker development environment, opt-in seed.
-- [ ] Communication domain: unit tests for validation, template rendering, SMS units and status transitions; adapter boundary, command idempotency, policy and transactional dispatcher.
-- [ ] Application APIs: lead/task operations, permissions, timeline, simulated events/calls and campaign controls; Frappe integration tests.
-- [ ] Workspace: responsive sidebar/table/detail views, compose and call dialogs, campaign and provider screens, loading/errors/empty states.
-- [ ] Verification: real installation and repeat migration, focused unit/integration suite, browser workflows and independent final review. Record exact versions and startup instructions.
+- [x] Runtime and schema: package/hooks, native custom fields, UC DocTypes, reproducible Docker development environment, opt-in seed.
+- [x] Communication domain: unit tests for validation, template rendering, SMS units and status transitions; adapter boundary, command idempotency, policy and transactional dispatcher.
+- [x] Application APIs: lead/task operations, permissions, timeline, simulated events/calls and campaign controls; Frappe integration tests.
+- [x] Workspace: official Frappe UI sidebar, filters, detail views and dialogs, plus campaign and provider screens.
+- [x] Verification: real installation and repeat migration, focused unit/integration suite, browser workflows and local final review. Exact versions and startup steps are recorded. The independent reviewer could not run because of workspace credits.

@@ -4,7 +4,7 @@ Build an installable `university_communications` app on real Frappe and native F
 
 ## Approach
 
-Use native CRM Lead, CRM Call Log and ToDo records, extended with admission programme, cycle, city, priority and follow-up fields. A dedicated authenticated `/admissions` workspace provides the reference site's sidebar, lead table, detail timeline, messaging, call outcomes, campaigns and channel health. Frappe owns authentication, permissions, persistence, migrations and background work. Native `/crm` and Desk remain available.
+Use native CRM Lead, CRM Call Log and ToDo records, extended with admission programme, cycle, city, priority and follow-up fields. The dedicated authenticated `/admissions` workspace uses official Frappe UI components and design tokens with neutral Admissions Connect branding. It provides a sidebar, lead table, detail timeline, messaging, call outcomes, campaigns and channel health. Frappe owns authentication, permissions, persistence, migrations and background work. Native `/crm` and Desk remain available.
 
 Alternatives considered: forking the CRM frontend increases upgrade maintenance; a separate browser-only demo would not meet the real-Frappe requirement. This build uses a lightweight custom Frappe web interface against authenticated Python APIs, without a second application database.
 
