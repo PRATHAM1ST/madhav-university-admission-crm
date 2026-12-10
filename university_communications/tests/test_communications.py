@@ -5,9 +5,9 @@ import uuid
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime
-from university_communications import api, campaigns
+from university_communications import api, assignments, calls, campaigns
 from university_communications.dispatch import dispatch_intent, sweep
-from university_communications.events import apply_receipt
+from university_communications.events import apply_receipt, emit_dummy_receipt
 from university_communications.install import seed_configuration
 
 
@@ -22,6 +22,8 @@ class TestCommunications(FrappeTestCase):
                 d.add_roles("Admissions Manager" if i == 2 else "Admissions Counsellor", "Sales Manager" if i == 2 else "Sales User")
         self.prefix = "test-" + str(uuid.uuid4())
         self.created_leads = []
+        self.unlinked_calls = []
+        self.reference_docs = []
         frappe.set_user(self.users[0])
         self.lead = api.create_lead("Test", "B.Tech", "+919999999999", source_key=self.prefix)["name"]
         self.created_leads.append(self.lead)
@@ -46,6 +48,12 @@ class TestCommunications(FrappeTestCase):
             frappe.db.delete("ToDo", {"reference_type": "CRM Lead", "reference_name": lead})
             frappe.delete_doc("CRM Lead", lead, ignore_permissions=True, force=True)
         frappe.db.delete("UC Campaign", {"title": self.prefix})
+        for name in self.unlinked_calls:
+            frappe.db.delete("UC Access Audit", {"target_name": name})
+            frappe.delete_doc("CRM Call Log", name, ignore_permissions=True, force=True)
+        for doctype, name in reversed(self.reference_docs):
+            frappe.db.delete("UC Access Audit", {"target_name": name})
+            frappe.delete_doc(doctype, name, ignore_permissions=True, force=True)
         frappe.db.commit()
 
     def send(self, **kwargs):
@@ -149,6 +157,61 @@ class TestCommunications(FrappeTestCase):
         with self.assertRaises(frappe.PermissionError):
             api.lead_detail(self.lead)
 
+    def test_distribution_revalidates_selected_owners_and_transfers_followups(self):
+        api.add_note(self.lead, "Schedule a callback", now_datetime() + timedelta(days=1))
+        with self.assertRaises(frappe.PermissionError):
+            assignments.preview([self.lead])
+        frappe.set_user(self.users[2])
+        first = assignments.preview([self.lead], strategy="selective", counsellor=self.users[1])
+        api.update_lead(self.lead, assigned_to=self.users[2])
+        self.assertIn(self.lead, [row.name for row in api.list_leads(assignment="intake")["items"]])
+        with self.assertRaises(frappe.ValidationError):
+            assignments.distribute([self.lead], first["preview_hash"], strategy="selective", counsellor=self.users[1])
+        second = assignments.preview([self.lead], strategy="selective", counsellor=self.users[1])
+        result = assignments.distribute([self.lead], second["preview_hash"], strategy="selective", counsellor=self.users[1])
+        self.assertEqual(result["assigned"], 1)
+        self.assertEqual(frappe.db.get_value("CRM Lead", self.lead, "lead_owner"), self.users[1])
+        self.assertEqual(frappe.db.get_value("ToDo", {"reference_name": self.lead, "uc_follow_up": 1}, "allocated_to"), self.users[1])
+        self.assertNotIn(self.lead, [row.name for row in api.list_leads(assignment="intake")["items"]])
+
+    def test_connected_call_wrap_up_creates_one_callback_and_a_playback_sample(self):
+        name = self.send(channel="Voice", template=None, operation="Call", scenario="Connected")["name"]
+        self.assertEqual(dispatch_intent(name), "Accepted")
+        emit_dummy_receipt(name)
+        record = calls.status(name)
+        self.assertEqual(record["state"], "In Progress")
+        self.assertEqual(record["recording"], "Pending")
+        calls.end(name)
+        calls.end(name)
+        call = record["call_log"]
+        due = (now_datetime() + timedelta(days=1)).isoformat(sep=" ")
+        calls.wrap_up(call, "Callback requested", "Send application checklist.", due)
+        calls.wrap_up(call, "Callback requested", "Send application checklist.", due)
+        history = calls.history(self.lead)["items"]
+        self.assertEqual(history[0]["outcome"], "Callback requested")
+        self.assertEqual(history[0]["recording"], "Ready")
+        self.assertIn("Send application checklist.", history[0]["note"])
+        self.assertEqual(frappe.db.count("ToDo", {"reference_name": self.lead, "uc_follow_up": 1}), 1)
+        frappe.set_user(self.users[1])
+        with self.assertRaises(frappe.PermissionError):
+            calls.recording(call)
+
+    def test_inbound_routes_to_active_owner_and_deduplicates_provider_event(self):
+        with self.assertRaises(frappe.PermissionError):
+            calls.simulate_inbound("+919999999999", self.prefix)
+        frappe.set_user(self.users[2])
+        route = calls.simulate_inbound("+919999999999", self.prefix)
+        self.assertEqual(route["route"], "Assigned counsellor")
+        self.assertEqual(route["lead"], self.lead)
+        self.assertEqual(calls.simulate_inbound("+919999999999", self.prefix), route)
+        self.assertEqual(len(calls.history(self.lead)["items"]), 1)
+        unknown = calls.simulate_inbound("+919000000000", self.prefix + "-unknown")
+        self.unlinked_calls.append(unknown["call_log"])
+        self.assertIsNone(unknown["lead"])
+        self.assertIn(unknown["call_log"], [row["id"] for row in calls.history()["items"]])
+        frappe.set_user(self.users[0])
+        self.assertNotIn(unknown["call_log"], [row["id"] for row in calls.history()["items"]])
+
     def test_campaign_separate_approval_and_deduplicated_audience(self):
         frappe.set_user("Administrator")
         campaign = campaigns.save_campaign(self.prefix, self.template, [self.lead, self.lead])["name"]
@@ -199,3 +262,126 @@ class TestCommunications(FrappeTestCase):
             with self.assertRaises(frappe.ValidationError):
                 api.complete_task(assignment)
         self.assertEqual(frappe.db.get_value("CRM Lead", self.lead, "lead_owner"), self.users[0])
+
+    def test_performance_keeps_attributed_activity_after_lead_reassignment(self):
+        from university_communications import performance
+
+        api.update_lead(self.lead, stage="Application")
+        self.send()
+        due = now_datetime() + timedelta(days=1)
+        api.add_note(self.lead, "Captured a callback.", due)
+        task = frappe.db.get_value("ToDo", {"reference_name": self.lead, "uc_follow_up": 1})
+        api.complete_task(task)
+        api.complete_task(task)
+        frappe.set_user(self.users[2])
+        api.update_lead(self.lead, assigned_to=self.users[1])
+        received = frappe.db.get_value("UC Access Audit", {"lead": self.lead, "action": "Lead assigned"})
+        now = now_datetime()
+        frappe.db.set_value("UC Access Audit", received, "occurred_at", now - timedelta(minutes=12))
+        frappe.set_user(self.users[1])
+        outbound = self.send(idempotency_key="after-handoff")["name"]
+        frappe.db.set_value("UC Outbox", outbound, {"creation": now, "state": "Accepted"})
+        frappe.set_user(self.users[2])
+        start = (now_datetime().date() - timedelta(days=1)).isoformat()
+        end = now_datetime().date().isoformat()
+        report = performance.report(start, end, self.users[0])
+        mine = report["person"]
+        self.assertEqual(mine["portfolio"]["assigned"], 0)
+        self.assertEqual(mine["activity"]["applications"], 1)
+        self.assertEqual(mine["activity"]["messages"], 1)
+        self.assertEqual(mine["activity"]["on_time"], 1)
+        receiver = next(row for row in report["team"] if row["name"] == self.users[1])
+        self.assertEqual(receiver["activity"]["first_outreach_minutes"], 12)
+        self.assertIn(self.lead, [row["lead"] for row in report["recent"]])
+        frappe.set_user(self.users[0])
+        self.assertNotIn(self.lead, [row["lead"] for row in performance.report(start, end)["recent"]])
+        with self.assertRaises(frappe.PermissionError):
+            performance.report(start, end, self.users[1])
+
+    def test_performance_flags_are_private_until_shared_with_the_recipient(self):
+        from university_communications import performance
+
+        today = now_datetime().date().isoformat()
+        frappe.set_user(self.users[2])
+        reviews = []
+        try:
+            for visibility in ["Managers only", "Shared"]:
+                row = performance.save_review(self.users[0], "Flag", "Follow-ups",
+                                              self.prefix, "Review callback backlog.", today, today, visibility)
+                reviews.append(row["name"])
+            self.assertEqual(len(performance.reviews(self.users[0])["items"]), 2)
+            frappe.set_user(self.users[0])
+            self.assertEqual([r["name"] for r in performance.reviews()["items"]], reviews[1:])
+            with self.assertRaises(frappe.PermissionError):
+                frappe.get_doc("UC Performance Review", reviews[1]).check_permission("read")
+            with self.assertRaises(frappe.PermissionError):
+                performance.resolve_flag(reviews[1], "Completed")
+            frappe.set_user(self.users[1])
+            self.assertEqual(performance.reviews()["items"], [])
+            frappe.set_user(self.users[2])
+            performance.resolve_flag(reviews[1], "Backlog cleared")
+            shared = next(row for row in performance.reviews(self.users[0])["items"] if row["name"] == reviews[1])
+            self.assertEqual(shared["state"], "Resolved")
+        finally:
+            frappe.set_user("Administrator")
+            for name in reviews:
+                frappe.db.delete("UC Access Audit", {"target_name": name})
+                frappe.db.delete("UC Performance Review", {"name": name})
+
+    def test_reference_opens_at_lead_programme_and_hides_unpublished_material(self):
+        from university_communications import knowledge
+
+        frappe.set_user(self.users[2])
+        programme = knowledge.save_programme("B.Tech", "B.Tech", "Engineering")["name"]
+        self.reference_docs.append(("UC Programme", programme))
+        saved = []
+        for state in ("Published", "Draft"):
+            item = knowledge.save_resource(f"{state} checklist", "FAQ", self.prefix, programme=programme, state=state)
+            self.reference_docs.append(("UC Reference Resource", item["name"]))
+            saved.append(item["name"])
+        frappe.set_user(self.users[0])
+        view = knowledge.library(self.lead, search=self.prefix)
+        self.assertEqual(view["selected_programme"], programme)
+        self.assertEqual([row["name"] for row in view["items"]], saved[:1])
+        with self.assertRaises(frappe.PermissionError):
+            knowledge.library(manage=1)
+        with self.assertRaises(frappe.PermissionError):
+            knowledge.save_resource("Unofficial guide", "FAQ", "Do not publish")
+
+    def test_resource_sharing_rechecks_window_access_and_public_revision(self):
+        from university_communications import knowledge
+
+        frappe.set_user(self.users[2])
+        arguments = dict(title="Fictional brochure", kind="Brochure", body="Internal talking points",
+                         shareable=1, share_text="Admissions overview", url="https://example.org/brochure.pdf", state="Published")
+        resource = knowledge.save_resource(**arguments)["name"]
+        self.reference_docs.append(("UC Reference Resource", resource))
+        frappe.set_user(self.users[0])
+        preview = next(row for row in knowledge.library(self.lead)["items"] if row["name"] == resource)
+        with self.assertRaises(frappe.ValidationError):
+            knowledge.share(self.lead, resource, preview["share_version"], self.prefix)
+        api.simulate_incoming(self.lead, "Please share the brochure.")
+        intent = knowledge.share(self.lead, resource, preview["share_version"], self.prefix)
+        retry = knowledge.share(self.lead, resource, preview["share_version"], self.prefix)
+        self.assertEqual(intent["name"], retry["name"])
+        self.assertEqual(intent["content"], "Admissions overview\n\nhttps://example.org/brochure.pdf")
+        frappe.set_user(self.users[2])
+        knowledge.save_resource(name=resource, **{**arguments, "share_text": "Updated brochure information"})
+        with self.assertRaises(frappe.ValidationError):
+            knowledge.share(self.lead, resource, preview["share_version"], self.prefix + "-stale")
+        self.assertEqual(dispatch_intent(intent["name"]), "Suppressed")
+
+    def test_personal_reference_notes_are_visible_and_editable_only_to_the_author(self):
+        from university_communications import knowledge
+
+        note = knowledge.save_note("My checklist", "Ask about preferred start dates.")["name"]
+        self.reference_docs.append(("UC Personal Reference Note", note))
+        self.assertEqual([row["name"] for row in knowledge.notes()["items"]], [note])
+        for user in self.users[1:]:
+            frappe.set_user(user)
+            self.assertEqual(knowledge.notes()["items"], [])
+            self.assertFalse(frappe.get_list("UC Personal Reference Note", filters={"name": note}))
+            with self.assertRaises(frappe.PermissionError):
+                frappe.get_doc("UC Personal Reference Note", note).check_permission("read")
+            with self.assertRaises(frappe.PermissionError):
+                knowledge.save_note("Edited", "Edited", name=note)

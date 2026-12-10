@@ -18,6 +18,7 @@ def after_migrate():
     create_custom_fields({"CRM Lead": [
         {"fieldname": "uc_admissions", "label": "Admissions", "fieldtype": "Section Break", "insert_after": "lead_owner"},
         {"fieldname": "uc_programme", "label": "Programme", "fieldtype": "Data", "insert_after": "uc_admissions"},
+        {"fieldname": "uc_reference_programme", "label": "Catalogue programme", "fieldtype": "Link", "options": "UC Programme", "insert_after": "uc_programme", "read_only": 1},
         {"fieldname": "uc_cycle", "label": "Admission cycle", "fieldtype": "Data", "insert_after": "uc_programme"},
         {"fieldname": "uc_city", "label": "City", "fieldtype": "Data", "insert_after": "uc_cycle"},
         {"fieldname": "uc_stage", "label": "Admission stage", "fieldtype": "Select", "options": "New\nContacted\nInterested\nApplication\nAdmitted\nNot interested", "default": "New", "insert_after": "uc_city"},
@@ -29,8 +30,30 @@ def after_migrate():
     ], "ToDo": [
         {"fieldname": "uc_follow_up", "label": "Admissions follow-up", "fieldtype": "Check", "read_only": 1},
         {"fieldname": "uc_due_at", "label": "Admissions due time", "fieldtype": "Datetime", "read_only": 1},
+        {"fieldname": "uc_completed_by", "label": "Admissions follow-up completed by", "fieldtype": "Link", "options": "User", "read_only": 1},
+        {"fieldname": "uc_completed_at", "label": "Admissions follow-up completed at", "fieldtype": "Datetime", "read_only": 1},
+        {"fieldname": "uc_due_at_completion", "label": "Admissions due time at completion", "fieldtype": "Datetime", "read_only": 1, "hidden": 1},
+    ], "User": [
+        {"fieldname": "uc_admissions_designation", "label": "Admissions designation", "fieldtype": "Data", "permlevel": 1, "insert_after": "last_name"},
+    ], "CRM Call Log": [
+        {"fieldname": "uc_connected_at", "label": "Connected at", "fieldtype": "Datetime", "read_only": 1},
+        {"fieldname": "uc_route", "label": "Admissions route", "fieldtype": "Data", "read_only": 1},
+        {"fieldname": "uc_outcome", "label": "Counselling outcome", "fieldtype": "Data", "read_only": 1},
+        {"fieldname": "uc_call_comment", "label": "Counselling note", "fieldtype": "Link", "options": "Comment", "read_only": 1},
+        {"fieldname": "uc_call_follow_up", "label": "Callback due", "fieldtype": "Datetime", "read_only": 1},
+        {"fieldname": "uc_wrap_hash", "label": "Call summary key", "fieldtype": "Data", "hidden": 1, "read_only": 1},
     ]}, update=True)
     for dt, columns in [("UC Outbox", ["state", "creation"]), ("UC Endpoint", ["lead", "channel"]), ("UC Consent Event", ["endpoint", "creation"]), ("UC Provider Event", ["lead", "creation"]), ("UC Campaign Recipient", ["campaign", "lead"])]:
+        frappe.db.add_index(dt, columns)
+    for dt, columns in [
+        ("UC Outbox", ["requested_by", "creation"]),
+        ("CRM Call Log", ["receiver", "start_time"]),
+        ("ToDo", ["uc_completed_by", "uc_completed_at"]),
+        ("UC Access Audit", ["actor", "occurred_at"]),
+        ("UC Access Audit", ["subject_user", "occurred_at"]),
+        ("UC Reference Resource", ["state", "programme"]),
+        ("UC Personal Reference Note", ["owner", "archived"]),
+    ]:
         frappe.db.add_index(dt, columns)
 
 
@@ -42,6 +65,7 @@ def seed_configuration():
     templates = [
         ("campus-visit-en-v1", "Campus visit invitation", "WhatsApp", "Hello {first_name}, we would love to show you our campus. Reply with a convenient day to explore {programme}."),
         ("application-checklist-en-v1", "Application checklist", "WhatsApp", "Hi {first_name}, your next step for {programme} is to complete your application and upload your academic documents. We are here to help."),
+        ("programme-resource-reply-en-v1", "Invite a reply for programme information", "WhatsApp", "Hi {first_name}, please reply here when you’re ready and we can share the programme information you requested."),
         ("follow-up-sms-en-v1", "Counselling follow-up", "SMS", "Hi {first_name}, your admissions counsellor is ready to help with {programme}. Please reply to arrange a convenient time."),
     ]
     for key, title, channel, body in templates:

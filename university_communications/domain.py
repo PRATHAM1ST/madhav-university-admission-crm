@@ -8,12 +8,25 @@ import string
 CHANNELS = ("WhatsApp", "SMS", "Voice")
 STAGES = ("New", "Contacted", "Interested", "Application", "Admitted", "Not interested")
 SCENARIOS = ("Success", "Rejected", "Timeout")
+VOICE_SCENARIOS = (*SCENARIOS, "Connected", "Busy", "No Answer")
+VOICE_TERMINAL = {"Completed", "Failed", "Busy", "No Answer", "Cancelled", "Suppressed"}
+INACTIVE_STAGES = ("Admitted", "Not interested")
 GSM_BASIC = set("@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà")
 GSM_EXTENDED = set("\f^{}\\[~]|€")
 
 
 def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+
+
+def balance_leads(leads, workload):
+    counts = dict(workload)
+    assignments = {}
+    for lead in leads:
+        counsellor = min(counts, key=lambda user: (counts[user], user))
+        assignments[lead] = counsellor
+        counts[counsellor] += 1
+    return assignments
 
 
 def normalize_phone(value):
@@ -42,9 +55,17 @@ def sms_segments(body):
 
 
 def project_status(current, incoming, channel):
-    ranks = {"Accepted": 1, "Sent": 2, "Delivered": 3, "Read": 4}
     if channel == "Voice":
-        ranks = {"Accepted": 1, "Ringing": 2, "Completed": 3}
+        ranks = {"Accepted": 1, "Ringing": 2, "In Progress": 3}
+        if incoming not in {*ranks, "Completed", "Failed", "Busy", "No Answer"}:
+            raise ValueError("This receipt is not valid for this channel.")
+        if current in VOICE_TERMINAL:
+            return current
+        if incoming in VOICE_TERMINAL or ranks[incoming] > ranks.get(current, 0):
+            return incoming
+        return current
+
+    ranks = {"Accepted": 1, "Sent": 2, "Delivered": 3, "Read": 4}
     if incoming not in {*ranks, "Failed"} or (channel == "SMS" and incoming == "Read"):
         raise ValueError("This receipt is not valid for this channel.")
     if current in {"Cancelled", "Suppressed"}:

@@ -1,7 +1,8 @@
 import frappe
-from frappe.utils import now_datetime
+from frappe.utils import get_datetime, now_datetime
 from university_communications.api import lock
-from university_communications.domain import fingerprint, project_status
+from university_communications.domain import VOICE_TERMINAL, fingerprint, project_status
+from university_communications.exotel import normalize_receipt, receipt_fixture
 
 
 def apply_receipt(name, status, event_key):
@@ -23,16 +24,42 @@ def apply_receipt(name, status, event_key):
     except ValueError as exc:
         frappe.throw(str(exc))
     frappe.get_doc({"doctype": "UC Provider Event", "event_key": key, "lead": doc.lead, "outbox": name, "provider_account": doc.provider_account, "channel": doc.channel, "event_type": "Status", "normalized_status": status, "payload_hash": digest, "occurred_at": now_datetime(), "processing_state": "Processed"}).insert(ignore_permissions=True)
+    if next_state == doc.state:
+        return {"name": name, "state": next_state, "duplicate": False}
     frappe.db.set_value("UC Outbox", name, {"state": next_state, "reason": "Simulated receipt: " + status})
-    if doc.crm_call_log and next_state in {"Completed", "Failed", "Ringing"}:
+    if doc.crm_call_log and next_state != "Accepted":
         values = {"status": next_state}
-        if next_state in {"Completed", "Failed"}:
-            values.update({"end_time": now_datetime(), "duration": 0})
+        occurred = now_datetime()
+        if next_state == "In Progress":
+            values["uc_connected_at"] = occurred
+        if next_state in VOICE_TERMINAL:
+            connected = frappe.db.get_value("CRM Call Log", doc.crm_call_log, "uc_connected_at")
+            duration = min(86400, max(0, int((occurred - get_datetime(connected)).total_seconds()))) if connected else 0
+            values.update({"end_time": occurred, "duration": duration})
+            recording = frappe.db.get_value("UC Recording Asset", {"crm_call_log": doc.crm_call_log, "state": "Pending"})
+            if recording:
+                ready = next_state == "Completed" and connected
+                frappe.db.set_value("UC Recording Asset", recording, {
+                    "state": "Ready" if ready else "Absent",
+                    "reason": "Synthetic playback sample." if ready else "The simulated call did not connect.",
+                })
         frappe.db.set_value("CRM Call Log", doc.crm_call_log, values)
     return {"name": name, "state": next_state, "duplicate": False}
 
 
 def emit_dummy_receipt(name):
+    lock("UC Outbox", name)
     doc = frappe.get_doc("UC Outbox", name)
-    if doc.state == "Accepted" and doc.scenario == "Success":
-        apply_receipt(name, "Completed" if doc.channel == "Voice" else "Delivered", "auto-receipt:" + name)
+    if doc.state not in {"Accepted", "Ringing"}:
+        return
+    if doc.channel != "Voice":
+        apply_dummy_status(doc, "Delivered")
+        return
+    apply_dummy_status(doc, "Ringing")
+    result = {"Success": "Completed", "Connected": "In Progress", "Busy": "Busy", "No Answer": "No Answer"}
+    apply_dummy_status(doc, result[doc.scenario])
+
+
+def apply_dummy_status(doc, status):
+    payload = receipt_fixture(doc.channel, doc.provider_object_id, doc.name, status)
+    return apply_receipt(doc.name, normalize_receipt(doc.channel, payload), f"dummy:{doc.name}:{status}")

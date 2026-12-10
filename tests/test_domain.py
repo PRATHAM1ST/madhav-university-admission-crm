@@ -3,6 +3,19 @@ from university_communications.domain import normalize_phone, render_template, s
 
 
 class DomainTests(unittest.TestCase):
+    def test_distribution_brings_lighter_workloads_up_first(self):
+        from university_communications.domain import balance_leads
+
+        self.assertEqual(
+            balance_leads(["one", "two", "three", "four"], {"neha": 3, "riya": 0}),
+            {"one": "riya", "two": "riya", "three": "riya", "four": "neha"},
+        )
+
+    def test_voice_terminal_receipt_ignores_late_ringing(self):
+        self.assertEqual(project_status("In Progress", "No Answer", "Voice"), "No Answer")
+        self.assertEqual(project_status("No Answer", "Ringing", "Voice"), "No Answer")
+        self.assertEqual(project_status("Completed", "Busy", "Voice"), "Completed")
+
     def test_normalize_phone(self):
         self.assertEqual(normalize_phone("98765 43210"), "+919876543210")
         self.assertEqual(normalize_phone("+44 7700 900123"), "+447700900123")

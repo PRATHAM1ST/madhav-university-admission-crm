@@ -50,7 +50,13 @@ Wait for the app log to show `Running on` port 8000. Pressing Ctrl+C exits log v
 
 For Windows script setup, find both passwords in **`.runtime/credentials.txt`**. For manual setup, use `UC_DEMO_PASSWORD` and `ADMIN_PASSWORD` from `.env`. Sign out before switching roles, or use a separate browser profile.
 
-Open a fictional lead such as **Aanya Mehta** to try a WhatsApp or SMS template, simulate a call and save a follow-up. To try a campaign, sign in as the manager and preview the seeded campaign. Campaigns require a different manager from the author to approve them.
+Open a fictional lead such as **Aanya Mehta** to try a WhatsApp or SMS template, simulate a call, save a call summary and schedule a callback. Review outcomes and synthetic playback under **Calls & recordings**. Managers can select enquiries from **All leads** or **Intake queue**, then preview and confirm distribution. Managers can also simulate inbound routing and preview the seeded campaign. Campaigns require a different manager from the author to approve them.
+
+Managers can use **Team performance** to compare counsellors, drill into work over a selected date range, and record feedback, recognition, or flags. **My performance** shows each counsellor their own metrics and shared reviews. The reports count activity recorded in the CRM, including simulations. Stage transitions, structured handoffs and attributed follow-up completion accumulate from the performance upgrade onward.
+
+Open **Reference library** to search programme details, FAQs, guides, brochures and shared talking points. Managers maintain programme entries and decide which resources to publish and share. Counsellors can save private, reusable notes in **My notes**. The reference panel starts at the applicant’s matching programme in the call workspace and under **Find resources** on a lead. Use the programme selector to browse alternatives and **Set as lead interest** to save the applicant’s choice.
+
+For published shareable resources, preview the exact WhatsApp text and link before sending a simulation. A closed reply window offers an approved template to invite a reply. Brochures and other documents are shared as links. Seeded reference examples are fictional.
 
 ## Run and update the local app
 
@@ -113,4 +119,4 @@ Assign both roles for each account in Frappe Desk:
 
 Counsellors see leads assigned to them through `CRM Lead.lead_owner`. An existing Bench install creates dummy provider and template configuration. Fictional people and demo login accounts are seeded only by the local Docker setup.
 
-Live provider adapters, webhook verification, recording storage and actual billing are future integration work.
+See the [Exotel integration plan](docs/EXOTEL-INTEGRATION.md) for the simulated contracts and live rollout.

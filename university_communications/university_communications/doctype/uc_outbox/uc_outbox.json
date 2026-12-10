@@ -28,7 +28,9 @@
     "crm_call_log",
     "campaign",
     "sms_segments",
-    "sms_encoding"
+    "sms_encoding",
+    "reference_resource",
+    "reference_version"
   ],
   "fields": [
     {
@@ -118,7 +120,7 @@
       "fieldname": "state",
       "label": "State",
       "fieldtype": "Select",
-      "options": "Queued\nDispatching\nAccepted\nSent\nDelivered\nRead\nRinging\nCompleted\nFailed\nUnknown\nSuppressed\nCancelled",
+      "options": "Queued\nDispatching\nAccepted\nSent\nDelivered\nRead\nRinging\nIn Progress\nCompleted\nBusy\nNo Answer\nFailed\nUnknown\nSuppressed\nCancelled",
       "default": "Queued",
       "search_index": 1
     },
@@ -126,7 +128,7 @@
       "fieldname": "scenario",
       "label": "Scenario",
       "fieldtype": "Select",
-      "options": "Success\nRejected\nTimeout",
+      "options": "Success\nRejected\nTimeout\nConnected\nBusy\nNo Answer",
       "default": "Success"
     },
     {
@@ -174,6 +176,17 @@
     {
       "fieldname": "sms_encoding",
       "label": "Sms Encoding",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "reference_resource",
+      "label": "Reference Resource",
+      "fieldtype": "Link",
+      "options": "UC Reference Resource"
+    },
+    {
+      "fieldname": "reference_version",
+      "label": "Reference Version",
       "fieldtype": "Data"
     }
   ],

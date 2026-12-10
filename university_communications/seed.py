@@ -8,6 +8,58 @@ from university_communications.domain import fingerprint
 from university_communications.install import seed_configuration
 
 
+def seed_reference_library():
+    programmes = [
+        ("btech-cs", "B.Tech Computer Science", "B.Tech", "Computer Science",
+         "Discuss programming, problem solving and the student's preferred computing interests."),
+        ("bba", "BBA", "BBA", "Business Administration",
+         "Ask whether the student is interested in business operations, marketing or entrepreneurship."),
+        ("bsc-nursing", "B.Sc Nursing", "B.Sc", "Nursing",
+         "Discuss the student's interest in healthcare and questions about academic and clinical preparation."),
+        ("mba", "MBA", "MBA", "Business Administration",
+         "Ask about career goals, prior study and areas of management the applicant wants to explore."),
+        ("bdes", "B.Des", "B.Des", "Design",
+         "Ask about creative interests, a portfolio and the kinds of design problems the applicant likes."),
+        ("bpharm", "B.Pharm", "B.Pharm", "Pharmacy",
+         "Ask about the applicant's interest in medicines, laboratory work and healthcare."),
+    ]
+    for key, title, degree, subject, overview in programmes:
+        programme = "demo-" + key
+        if not frappe.db.exists("UC Programme", programme):
+            # If a manager already catalogued this title, use that entry.
+            programme = frappe.db.get_value("UC Programme", {"title": title}) or programme
+            if not frappe.db.exists("UC Programme", programme):
+                frappe.get_doc({"doctype": "UC Programme", "title": title, "degree": degree,
+                                "subject": subject, "overview": overview, "active": 1}).insert(
+                                    ignore_permissions=True, set_name=programme)
+        reference = "demo-guide-" + key
+        if not frappe.db.exists("UC Reference Resource", reference):
+            frappe.get_doc({
+                "doctype": "UC Reference Resource", "title": f"{title} discussion guide",
+                "programme": programme, "kind": "Programme details", "state": "Published", "shareable": 1,
+                "body": f"{overview}\nConfirm eligibility, fees and deadlines against the current university prospectus.",
+                "share_text": f"You asked about {title}. We can help you review the current programme information, entry requirements and next steps. Which detail would you like to check first?",
+            }).insert(ignore_permissions=True, set_name=reference)
+    common = [
+        ("compare-programmes", "Can I compare two programmes?", "FAQ",
+         "Compare subject interests, eligibility, the type of coursework and career goals. Ask which two programmes the applicant is considering.",
+         "If you are considering two programmes, share both names here. We can help you compare the subject focus and work through your questions."),
+        ("application-prep", "Getting ready to apply", "Admissions guide",
+         "Ask which documents the student already has. Verify the official checklist for the selected programme and intake.",
+         "Tell us the programme and intake you are applying for so we can confirm the current document checklist."),
+        ("call-checklist", "Before you end the call", "Shared note",
+         "Confirm the programme, the applicant’s remaining question and the next follow-up. Verify any promised fee or deadline before sharing it.",
+         ""),
+    ]
+    for key, title, kind, body, message in common:
+        name = "demo-" + key
+        if not frappe.db.exists("UC Reference Resource", name):
+            frappe.get_doc({
+                "doctype": "UC Reference Resource", "title": title, "kind": kind, "body": body,
+                "state": "Published", "shareable": int(bool(message)), "share_text": message,
+            }).insert(ignore_permissions=True, set_name=name)
+
+
 def seed_demo():
     if not frappe.conf.get("uc_demo_enabled"):
         frappe.throw("Enable uc_demo_enabled only on a development site before seeding.")
@@ -19,6 +71,7 @@ def seed_demo():
     frappe.db.set_single_value("System Settings", "setup_complete", 1)
     frappe.db.set_single_value("System Settings", "country", "India")
     seed_configuration()
+    seed_reference_library()
     for email, first, last, role, crm_role in [
         ("counsellor@example.test", "Neha", "Shah", "Admissions Counsellor", "Sales User"),
         ("manager@example.test", "Arjun", "Rao", "Admissions Manager", "Sales Manager"),
@@ -27,6 +80,9 @@ def seed_demo():
         if not frappe.db.exists("User", email):
             user = frappe.get_doc({"doctype": "User", "email": email, "first_name": first, "last_name": last, "enabled": 1, "user_type": "System User", "send_welcome_email": 0, "new_password": password}).insert(ignore_permissions=True)
             user.add_roles(role, crm_role)
+        if role == "Admissions Counsellor" and not frappe.db.get_value("User", email, "uc_admissions_designation"):
+            designation = "Senior Counsellor" if email == "counsellor@example.test" else "Admissions Counsellor"
+            frappe.db.set_value("User", email, "uc_admissions_designation", designation)
     rows = [
         ("Aanya", "Mehta", "B.Tech Computer Science", "Ahmedabad", "Interested", "High", "Website enquiry"),
         ("Rudra", "Patel", "BBA", "Surat", "New", "Normal", "Education fair"),

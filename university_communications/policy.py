@@ -50,5 +50,10 @@ def eligibility(endpoint_name, *, actor=None, template=None, operation="Template
     return None
 
 
-def audit(action, *, lead=None, target=None, reason=""):
-    return frappe.get_doc({"doctype": "UC Access Audit", "audit_key": frappe.generate_hash(length=32), "actor": frappe.session.user, "lead": lead, "action": action, "target_name": target, "occurred_at": now_datetime(), "reason": reason}).insert(ignore_permissions=True)
+def audit(action, *, lead=None, target=None, reason="", subject_user=None, before_value=None, after_value=None):
+    return frappe.get_doc({
+        "doctype": "UC Access Audit", "audit_key": frappe.generate_hash(length=32),
+        "actor": frappe.session.user, "lead": lead, "action": action, "target_name": target,
+        "occurred_at": now_datetime(), "reason": reason, "subject_user": subject_user,
+        "before_value": before_value, "after_value": after_value,
+    }).insert(ignore_permissions=True)

@@ -27,11 +27,13 @@ def can_access_lead(name, user=None):
     return "Admissions Counsellor" in frappe.get_roles(user) and frappe.db.get_value("CRM Lead", name, "lead_owner") == user
 
 
-def require_lead(name, *, write=False):
+def require_lead(name, *, write=False, for_update=False):
     require_staff()
     if not can_access_lead(name):
         frappe.throw("This enquiry is not assigned to you.", frappe.PermissionError)
-    doc = frappe.get_doc("CRM Lead", name)
+    doc = frappe.get_doc("CRM Lead", name, for_update=for_update)
+    if for_update and not is_manager() and doc.lead_owner != frappe.session.user:
+        frappe.throw("This enquiry is not assigned to you.", frappe.PermissionError)
     doc.check_permission("write" if write else "read")
     return doc
 
@@ -77,6 +79,17 @@ def call_permission(doc, user=None, permission_type=None, **kwargs):
     return None
 
 
+def personal_note_query(user=None):
+    user = user or frappe.session.user
+    return "`tabUC Personal Reference Note`.owner = " + frappe.db.escape(user)
+
+
+def personal_note_permission(doc, user=None, permission_type=None, **kwargs):
+    if doc.owner != (user or frappe.session.user):
+        return False
+    return None
+
+
 def validate_lead(doc, method=None):
     if doc.is_new():
         if not is_manager() and doc.lead_owner != frappe.session.user:
@@ -87,6 +100,9 @@ def validate_lead(doc, method=None):
         frappe.throw("Only managers can reassign an enquiry.", frappe.PermissionError)
     if previous and doc.mobile_no != previous.mobile_no and frappe.db.exists("UC Endpoint", {"lead": doc.name}):
         frappe.throw("This lead has verified communication endpoints. Phone changes require recipient review; create a separate enquiry until that workflow is implemented.")
+    if previous and doc.uc_programme != previous.uc_programme and doc.uc_reference_programme:
+        if doc.uc_programme != frappe.db.get_value("UC Programme", doc.uc_reference_programme, "title"):
+            doc.uc_reference_programme = None
 
 
 # Frappe resolves hook functions by dotted path; bind the DocType in each closure.

@@ -13,6 +13,47 @@ body { @apply bg-surface-base text-base text-ink-gray-9 antialiased; }
 .workspace-table tbody tr:hover { @apply bg-surface-gray-1; }
 .workspace-sidebar { display: flex; min-height: 0; }
 .mobile-nav { display: none; }
+.choice-row { @apply flex cursor-pointer items-start gap-3 rounded-8 border border-outline-gray-2 p-3; }
+.choice-row input { @apply mt-0.5 size-4 shrink-0 accent-teal-700; }
+.choice-row:hover, .choice-selected { @apply border-teal-700 bg-teal-50; }
+.call-banner { @apply flex flex-wrap items-center gap-3 rounded-8 bg-teal-950 p-4 text-teal-50; }
+.call-banner .text-sm { @apply text-teal-100; }
+.call-metric { @apply flex items-center gap-3 rounded-8 border border-outline-gray-2 bg-surface-base p-4 text-left; }
+.call-metric:hover { @apply bg-surface-gray-1; }
+.call-metric[aria-pressed="true"] { @apply border-teal-700 bg-teal-50; }
+.performance-panel { @apply min-w-0 rounded-8 border border-outline-gray-2 bg-surface-base p-4 sm:p-5; }
+.performance-selected { @apply bg-teal-50; }
+.workspace-table tbody .performance-selected:hover { @apply bg-teal-50; }
+.performance-metrics { @apply grid grid-cols-2 divide-x divide-outline-gray-2 overflow-hidden rounded-8 border border-outline-gray-2 bg-surface-gray-1 md:grid-cols-4; }
+.performance-metrics > div:nth-child(3) { @apply border-l-0 md:border-l; }
+.performance-metrics > div:nth-child(n+3) { @apply border-t border-outline-gray-2 md:border-t-0; }
+.performance-list { @apply mt-2 divide-y divide-outline-gray-1 text-sm; }
+.performance-list > div { @apply flex justify-between gap-3 py-2; }
+.performance-list dt { @apply break-words text-ink-gray-7; }
+.performance-list dd { @apply shrink-0 font-medium tabular-nums; }
+.performance-pipeline-track { @apply h-1.5 overflow-hidden rounded-full bg-surface-gray-2; }
+.performance-pipeline-track > span { @apply block h-full rounded-full bg-teal-700; }
+.performance-bars { @apply mt-4 grid h-24 items-end gap-0.5 border-b border-outline-gray-2 sm:gap-1.5; }
+.performance-bars button { @apply flex h-full min-w-0 items-end justify-center outline-offset-2; }
+.performance-bars button > span { @apply w-full bg-teal-600; border-radius: 3px 3px 0 0; }
+.performance-bars button:hover > span, .performance-bars button[aria-pressed="true"] > span { @apply bg-teal-900; }
+.performance-bars button > .empty-bar { @apply bg-surface-gray-3; }
+.reference-panel { @apply grid min-w-0 content-start gap-3; }
+.reference-compact { @apply rounded-8 border border-outline-gray-2 bg-surface-gray-1 p-3; }
+.reference-compact .reference-header { @apply sticky top-0 z-10 bg-surface-gray-1 pb-1; }
+.reference-context { @apply flex flex-wrap items-center justify-between gap-2 rounded-8 border border-teal-100 bg-teal-50 p-3; }
+.reference-filters { @apply grid gap-2 sm:grid-cols-3; }
+.reference-compact .reference-filters { @apply grid-cols-2; }
+.reference-compact .reference-filters > label:first-child { @apply col-span-2; }
+.reference-result { @apply min-w-0 rounded-8 border border-outline-gray-2 bg-surface-base; }
+.reference-result-title { @apply flex w-full items-center gap-2 rounded-8 p-3 text-left hover:bg-surface-gray-1; }
+.reference-preview { @apply grid min-w-0 gap-2 rounded-8 bg-teal-50 p-3; }
+.reference-copy { @apply whitespace-pre-wrap text-sm leading-relaxed; overflow-wrap: anywhere; }
+.reference-empty { @apply rounded-8 bg-surface-gray-2 px-3 py-5 text-sm text-ink-gray-6; }
+.call-reference-layout { @apply grid min-w-0 gap-4; }
+.call-reference-layout.with-reference { @apply lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]; }
+.call-reference-scroll { @apply min-w-0 overflow-y-auto; max-height: min(58dvh, calc(100dvh - 18rem)); }
+.call-reference-layout:not(.with-reference) .call-reference-scroll { max-height: 64dvh; }
 @media (max-width: 1023px) { .workspace-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 767px) {
   .workspace-layout { grid-template-columns: minmax(0, 1fr); }

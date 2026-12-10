@@ -1,0 +1,126 @@
+{
+  "doctype": "DocType",
+  "name": "UC Performance Review",
+  "module": "University Communications",
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "field_order": [
+    "counsellor",
+    "reviewed_by",
+    "kind",
+    "category",
+    "title",
+    "feedback",
+    "period_start",
+    "period_end",
+    "visibility",
+    "state",
+    "resolved_by",
+    "resolved_at",
+    "resolution"
+  ],
+  "fields": [
+    {
+      "fieldname": "counsellor",
+      "label": "Counsellor",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1,
+      "search_index": 1
+    },
+    {
+      "fieldname": "reviewed_by",
+      "label": "Reviewed By",
+      "fieldtype": "Link",
+      "options": "User",
+      "reqd": 1
+    },
+    {
+      "fieldname": "kind",
+      "label": "Kind",
+      "fieldtype": "Select",
+      "options": "Feedback\nRecognition\nFlag",
+      "reqd": 1
+    },
+    {
+      "fieldname": "category",
+      "label": "Category",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "title",
+      "label": "Title",
+      "fieldtype": "Data",
+      "reqd": 1
+    },
+    {
+      "fieldname": "feedback",
+      "label": "Feedback",
+      "fieldtype": "Text",
+      "reqd": 1
+    },
+    {
+      "fieldname": "period_start",
+      "label": "Period Start",
+      "fieldtype": "Date",
+      "reqd": 1
+    },
+    {
+      "fieldname": "period_end",
+      "label": "Period End",
+      "fieldtype": "Date",
+      "reqd": 1
+    },
+    {
+      "fieldname": "visibility",
+      "label": "Visibility",
+      "fieldtype": "Select",
+      "options": "Managers only\nShared",
+      "reqd": 1
+    },
+    {
+      "fieldname": "state",
+      "label": "State",
+      "fieldtype": "Select",
+      "options": "Open\nResolved"
+    },
+    {
+      "fieldname": "resolved_by",
+      "label": "Resolved By",
+      "fieldtype": "Link",
+      "options": "User"
+    },
+    {
+      "fieldname": "resolved_at",
+      "label": "Resolved At",
+      "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "resolution",
+      "label": "Resolution",
+      "fieldtype": "Small Text"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "delete": 0,
+      "report": 1
+    },
+    {
+      "role": "Admissions Manager",
+      "read": 1,
+      "write": 0,
+      "create": 0,
+      "report": 1
+    }
+  ],
+  "track_changes": 1,
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "title_field": "title"
+}

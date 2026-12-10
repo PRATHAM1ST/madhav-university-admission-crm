@@ -5,8 +5,8 @@ import re
 import uuid
 import frappe
 from frappe.utils import cint, get_datetime, now_datetime
-from university_communications.domain import CHANNELS, SCENARIOS, STAGES, fingerprint, normalize_phone, render_template, sms_segments
-from university_communications.permissions import require_staff, require_manager, require_lead, is_manager, can_access_lead
+from university_communications.domain import CHANNELS, SCENARIOS, STAGES, VOICE_SCENARIOS, fingerprint, normalize_phone, render_template, sms_segments
+from university_communications.permissions import require_staff, require_manager, require_lead, is_manager
 from university_communications.policy import audit, eligibility, endpoint_for, has_contact_consent, template_fingerprint
 
 LEAD_FIELDS = ["name", "first_name", "last_name", "lead_name", "email", "mobile_no", "lead_owner", "status", "uc_programme", "uc_cycle", "uc_city", "uc_stage", "uc_priority", "uc_next_follow_up", "uc_source_label", "uc_is_demo", "modified"]
@@ -39,9 +39,15 @@ def bootstrap():
 
 
 @frappe.whitelist()
-def list_leads(search="", stage="", priority="", offset=0, followups=0):
+def list_leads(search="", stage="", priority="", offset=0, followups=0, assignment=""):
     require_staff()
     filters = {}
+    if assignment == "intake":
+        from university_communications.assignments import counsellors
+        require_manager()
+        active = [member.name for member in counsellors()]
+        if active:
+            filters["lead_owner"] = ["not in", active]
     if stage:
         filters["uc_stage"] = stage
     if priority:
@@ -51,6 +57,12 @@ def list_leads(search="", stage="", priority="", offset=0, followups=0):
     search = checked_text(search, "Search", 120, required=False)
     or_filters = [["lead_name", "like", f"%{search}%"], ["uc_programme", "like", f"%{search}%"], ["mobile_no", "like", f"%{search}%"]] if search else None
     rows = frappe.get_list("CRM Lead", fields=LEAD_FIELDS, filters=filters, or_filters=or_filters, order_by="uc_next_follow_up asc" if cint(followups) else "modified desc", limit_start=max(0, cint(offset)), limit_page_length=51)
+    owner_ids = {row.lead_owner for row in rows if row.lead_owner}
+    owners = {row.name: row.full_name for row in frappe.get_all(
+        "User", filters={"name": ["in", list(owner_ids)]}, fields=["name", "full_name"],
+    )} if owner_ids else {}
+    for row in rows:
+        row["assigned_name"] = owners.get(row.lead_owner)
     return {"items": rows[:50], "has_more": len(rows) > 50}
 
 
@@ -71,7 +83,9 @@ def lead_detail(name):
         endpoint["blocked_reason"] = eligibility(endpoint.name, actor=frappe.session.user, operation="Call")
         endpoint["has_consent"] = has_contact_consent(endpoint.name)
         endpoint["reply_window_open"] = bool(endpoint.last_customer_message_at and get_datetime(endpoint.last_customer_message_at) + timedelta(hours=24) > now_datetime())
-    return {"lead": {k: doc.get(k) for k in LEAD_FIELDS}, "endpoints": endpoints, "outbox": frappe.get_list("UC Outbox", filters={"lead": name}, fields=["name", "channel", "content", "state", "reason", "creation", "crm_call_log", "scenario", "sms_segments"], order_by="creation desc", limit_page_length=100), "incoming": frappe.get_list("UC Provider Event", filters={"lead": name, "event_type": "Incoming"}, fields=["name", "channel", "content", "creation"], order_by="creation desc", limit_page_length=100), "notes": frappe.get_all("Comment", filters={"reference_doctype": "CRM Lead", "reference_name": name, "comment_type": "Comment"}, fields=["name", "content", "creation", "comment_by"], order_by="creation desc", limit=50), "tasks": frappe.get_all("ToDo", filters={"reference_type": "CRM Lead", "reference_name": name, "status": "Open", "uc_follow_up": 1}, fields=["name", "description", "date", "uc_due_at", "allocated_to", "status"], order_by="uc_due_at asc", limit=100)}
+    lead = {k: doc.get(k) for k in LEAD_FIELDS}
+    lead["assigned_name"] = frappe.db.get_value("User", doc.lead_owner, "full_name") if doc.lead_owner else None
+    return {"lead": lead, "endpoints": endpoints, "outbox": frappe.get_list("UC Outbox", filters={"lead": name}, fields=["name", "channel", "content", "state", "reason", "creation", "crm_call_log", "scenario", "sms_segments"], order_by="creation desc", limit_page_length=100), "incoming": frappe.get_list("UC Provider Event", filters={"lead": name, "event_type": "Incoming"}, fields=["name", "channel", "content", "creation"], order_by="creation desc", limit_page_length=100), "notes": frappe.get_all("Comment", filters={"reference_doctype": "CRM Lead", "reference_name": name, "comment_type": "Comment"}, fields=["name", "content", "creation", "comment_by"], order_by="creation desc", limit=50), "tasks": frappe.get_all("ToDo", filters={"reference_type": "CRM Lead", "reference_name": name, "status": "Open", "uc_follow_up": 1}, fields=["name", "description", "date", "uc_due_at", "allocated_to", "status"], order_by="uc_due_at asc", limit=100)}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -108,7 +122,7 @@ def create_endpoints(lead):
 
 @frappe.whitelist(methods=["POST"])
 def update_lead(name, stage=None, priority=None, assigned_to=None):
-    doc = require_lead(name, write=True)
+    doc = require_lead(name, write=True, for_update=True)
     if stage is not None:
         if stage not in STAGES:
             frappe.throw("Choose a valid admission stage.")
@@ -121,10 +135,10 @@ def update_lead(name, stage=None, priority=None, assigned_to=None):
         require_manager()
         if not frappe.db.get_value("User", assigned_to, "enabled") or not ({"Admissions Counsellor", "Admissions Manager"} & set(frappe.get_roles(assigned_to))):
             frappe.throw("Choose an active admissions team member.")
-        doc.lead_owner = assigned_to
-        # Move open follow-up responsibility without creating duplicate tasks.
-        frappe.db.sql("update `tabToDo` set allocated_to=%s where reference_type='CRM Lead' and reference_name=%s and status='Open'", (assigned_to, name))
-    doc.save()
+        from university_communications.assignments import move_lead
+        move_lead(doc, assigned_to)
+    else:
+        doc.save()
     audit("Lead updated", lead=name, target=name, reason=f"Stage: {doc.uc_stage}; priority: {doc.uc_priority}; assigned to: {doc.lead_owner}")
     return {"name": name}
 
@@ -137,7 +151,7 @@ def team_members():
 
 @frappe.whitelist(methods=["POST"])
 def add_note(lead, content, follow_up=None):
-    doc = require_lead(lead, write=True)
+    doc = require_lead(lead, write=True, for_update=True)
     content = checked_text(content, "Note", 2000)
     # Store escaped plain text in Frappe's rich-text Comment field.
     import html
@@ -157,7 +171,10 @@ def complete_task(name):
     task = frappe.get_doc("ToDo", name)
     if task.reference_type != "CRM Lead" or not task.uc_follow_up:
         frappe.throw("This task is not an admissions follow-up.")
-    doc = require_lead(task.reference_name, write=True)
+    doc = require_lead(task.reference_name, write=True, for_update=True)
+    task.reload()
+    if task.status == "Closed":
+        return {"name": name}
     task.status = "Closed"
     task.save(ignore_permissions=True)
     pending = frappe.db.get_value("ToDo", {"reference_type": "CRM Lead", "reference_name": doc.name, "status": "Open", "uc_follow_up": 1}, "uc_due_at", order_by="uc_due_at asc")
@@ -201,9 +218,10 @@ def send_message(lead, channel, idempotency_key, template=None, content="", oper
     return queue_intent(lead, channel, idempotency_key, template=template, content=content, operation=operation, scenario=scenario)
 
 
-def queue_intent(lead, channel, idempotency_key, *, template=None, content="", operation="Template", scenario="Success", campaign=None, actor=None):
+def queue_intent(lead, channel, idempotency_key, *, template=None, content="", operation="Template", scenario="Success", campaign=None, actor=None, reference_resource=None, reference_version=None):
     actor = actor or frappe.session.user
-    if channel not in CHANNELS or scenario not in SCENARIOS or operation not in ("Template", "Reply", "Call"):
+    scenarios = VOICE_SCENARIOS if channel == "Voice" else SCENARIOS
+    if channel not in CHANNELS or scenario not in scenarios or operation not in ("Template", "Reply", "Call"):
         frappe.throw("Invalid communication request.")
     if (channel == "Voice") != (operation == "Call"):
         frappe.throw("Voice requires a call request; messages require WhatsApp or SMS.")
@@ -211,6 +229,8 @@ def queue_intent(lead, channel, idempotency_key, *, template=None, content="", o
     # Namespaced by actor; a key cannot reveal another user's command.
     key = fingerprint({"actor": actor, "key": key})
     payload = {"lead": lead, "channel": channel, "template": template or None, "content": content or "", "operation": operation, "scenario": scenario, "campaign": campaign}
+    if reference_resource:
+        payload.update({"reference_resource": reference_resource, "reference_version": reference_version})
     payload_hash = fingerprint(payload)
     endpoint = endpoint_for(lead, channel)
     if not endpoint:
@@ -244,7 +264,8 @@ def queue_intent(lead, channel, idempotency_key, *, template=None, content="", o
         content = "Simulated counsellor call"
     ep = frappe.get_doc("UC Endpoint", endpoint)
     segments = sms_segments(content) if channel == "SMS" else {}
-    doc = frappe.get_doc({"doctype": "UC Outbox", "idempotency_key": key, "payload_hash": payload_hash, "lead": lead, "provider_account": ep.provider_account, "endpoint": endpoint, "channel": channel, "template": template, "template_hash": template_fingerprint(tpl) if tpl else None, "operation": operation, "content": content, "variables_json": json.dumps(variables), "requested_by": actor, "state": "Queued", "scenario": scenario, "expires_at": now_datetime() + timedelta(hours=24), "campaign": campaign, "sms_segments": segments.get("segments"), "sms_encoding": segments.get("encoding")}).insert(ignore_permissions=True)
+    doc = frappe.get_doc({"doctype": "UC Outbox", "idempotency_key": key, "payload_hash": payload_hash, "lead": lead, "provider_account": ep.provider_account, "endpoint": endpoint, "channel": channel, "template": template, "template_hash": template_fingerprint(tpl) if tpl else None, "operation": operation, "content": content, "variables_json": json.dumps(variables), "requested_by": actor, "state": "Queued", "scenario": scenario, "expires_at": now_datetime() + timedelta(hours=24), "campaign": campaign, "sms_segments": segments.get("segments"), "sms_encoding": segments.get("encoding"),
+                           "reference_resource": reference_resource, "reference_version": reference_version}).insert(ignore_permissions=True)
     frappe.enqueue("university_communications.dispatch.dispatch_intent", name=doc.name, queue="short", enqueue_after_commit=True)
     return public_intent(doc)
 

@@ -33,9 +33,15 @@ export function date(value, withTime = false) {
 }
 
 export function tone(status) {
-  if (['Interested', 'Admitted', 'Delivered', 'Read', 'Completed', 'Eligible', 'Allowed', 'Approved', 'Enabled'].includes(status)) return 'green'
-  if (['Unknown', 'Preview', 'Contacted', 'Paused', 'Dispatching'].includes(status)) return 'amber'
+  if (['Interested', 'Admitted', 'Delivered', 'Read', 'In Progress', 'Completed', 'Eligible', 'Allowed', 'Approved', 'Enabled', 'Ready'].includes(status)) return 'green'
+  if (['Unknown', 'Preview', 'Contacted', 'Paused', 'Dispatching', 'Ringing', 'Busy', 'No Answer'].includes(status)) return 'amber'
   if (['Failed', 'Suppressed', 'Excluded'].includes(status)) return 'red'
   if (['New', 'Queued', 'Application', 'Accepted'].includes(status)) return 'blue'
   return 'gray'
+}
+
+export function callDuration(value) {
+  if (value == null || !Number.isFinite(Number(value))) return '—'
+  const seconds = Math.floor(Number(value))
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }

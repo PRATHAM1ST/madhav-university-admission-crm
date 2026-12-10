@@ -56,7 +56,13 @@ function send() {
           <Alert v-if="endpoint?.blocked_reason" :title="endpoint.blocked_reason" theme="amber" />
           <Select v-model="template" aria-label="Message template" :options="[{ label: 'Choose an approved template', value: '' }, ...templates.map(t => ({ label: t.title, value: t.name }))]" placeholder="Choose an approved template" />
           <Textarea :model-value="body" :readonly="!!selectedTemplate || channel === 'SMS' || !endpoint?.reply_window_open" aria-label="Message content" :rows="3" maxlength="2000" placeholder="Preview an approved template or write a WhatsApp reply" @update:model-value="value => reply = value" />
-          <div class="flex flex-wrap justify-between gap-2"><Button variant="ghost" icon-left="lucide-flask-conical" @click.prevent="emit('action', 'incoming')">Simulate an applicant reply</Button><Button variant="solid" type="submit" :loading="sending" :disabled="!endpoint || !!endpoint.blocked_reason || !body.trim()" icon-left="lucide-send">Simulate {{ channel }} message</Button></div>
+          <div class="flex flex-wrap justify-between gap-2">
+            <div class="flex flex-wrap gap-2">
+              <Button variant="outline" icon-left="lucide-book-open" @click.prevent="emit('action', 'reference')">Find resources</Button>
+              <Button variant="ghost" icon-left="lucide-flask-conical" @click.prevent="emit('action', 'incoming')">Simulate an applicant reply</Button>
+            </div>
+            <Button variant="solid" type="submit" :loading="sending" :disabled="!endpoint || !!endpoint.blocked_reason || !body.trim()" icon-left="lucide-send">Simulate {{ channel }} message</Button>
+          </div>
         </form>
       </section>
       <aside class="flex flex-col gap-4">
@@ -64,12 +70,20 @@ function send() {
           <h2 class="font-semibold">Enquiry details</h2>
           <label class="flex flex-col gap-1.5 text-sm text-ink-gray-6">Admission stage<Select :model-value="lead.uc_stage" :options="boot.stages" @update:model-value="stage => emit('update', { stage })" /></label>
           <label class="flex flex-col gap-1.5 text-sm text-ink-gray-6">Priority<Select :model-value="lead.uc_priority" :options="['Normal', 'High']" @update:model-value="priority => emit('update', { priority })" /></label>
-          <div class="flex items-center justify-between gap-2"><div><div class="text-sm text-ink-gray-6">Assigned counsellor</div><div>{{ lead.lead_owner === boot.user ? boot.full_name : lead.lead_owner }}</div></div><Button v-if="boot.is_manager" variant="ghost" size="sm" @click="emit('action', 'reassign')">Reassign</Button></div>
+          <div class="flex items-center justify-between gap-2"><div><div class="text-sm text-ink-gray-6">Assigned to</div><div>{{ lead.assigned_name || lead.lead_owner || 'Unassigned' }}</div></div><Button v-if="boot.is_manager" variant="ghost" size="sm" @click="emit('action', 'reassign')">Reassign</Button></div>
           <a class="inline-flex items-center gap-1.5 text-sm text-ink-gray-7 hover:underline" :href="`/app/crm-lead/${lead.name}`"><Icon name="lucide-external-link" class="size-4" />{{ lead.name }}</a>
         </section>
         <section class="rounded-8 border border-outline-gray-2 p-4">
           <h2 class="mb-2 font-semibold">Contact permissions</h2>
           <div v-for="ep in data.endpoints" :key="ep.name" class="flex items-center justify-between gap-2 border-b border-outline-gray-1 py-2 last:border-b-0"><span>{{ ep.channel }}</span><Badge :label="ep.blocked_reason ? 'Paused' : 'Allowed'" :theme="ep.blocked_reason ? 'amber' : 'green'" /><Button size="sm" variant="ghost" @click="emit('action', 'consent', ep)">{{ ep.has_consent ? 'Revoke' : 'Record' }}</Button></div>
+        </section>
+        <section class="rounded-8 border border-outline-gray-2 p-4">
+          <div class="mb-2 flex items-center justify-between gap-2"><h2 class="font-semibold">Recent calls</h2><a href="#/calls" class="text-sm text-ink-gray-6 hover:underline">Call history</a></div>
+          <p v-if="!data.calls.items.length" class="text-sm text-ink-gray-6">No calls logged for this enquiry.</p>
+          <button v-for="record in data.calls.items.slice(0, 3)" :key="record.id" class="flex w-full items-center justify-between gap-2 rounded-8 p-2 text-left hover:bg-surface-gray-2" @click="emit('action', 'call', record)">
+            <span><span class="block font-medium">{{ record.outcome || record.direction + ' call' }}</span><span class="mt-1 block text-sm text-ink-gray-6">{{ date(record.creation, true) }}</span></span>
+            <Badge :label="record.state === 'In Progress' ? 'Connected' : record.state" :theme="tone(record.state)" />
+          </button>
         </section>
         <section class="rounded-8 border border-outline-gray-2 p-4">
           <h2 class="mb-2 font-semibold">Follow-ups</h2>

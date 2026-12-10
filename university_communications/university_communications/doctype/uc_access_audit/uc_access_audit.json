@@ -11,7 +11,10 @@
     "action",
     "target_name",
     "occurred_at",
-    "reason"
+    "reason",
+    "subject_user",
+    "before_value",
+    "after_value"
   ],
   "fields": [
     {
@@ -55,6 +58,22 @@
       "fieldname": "reason",
       "label": "Reason",
       "fieldtype": "Small Text"
+    },
+    {
+      "fieldname": "subject_user",
+      "label": "Subject User",
+      "fieldtype": "Link",
+      "options": "User"
+    },
+    {
+      "fieldname": "before_value",
+      "label": "Before Value",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "after_value",
+      "label": "After Value",
+      "fieldtype": "Data"
     }
   ],
   "permissions": [
