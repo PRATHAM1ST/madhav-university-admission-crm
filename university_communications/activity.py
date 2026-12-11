@@ -78,8 +78,9 @@ def timeline(lead, kind="", actor="", start="", end="", before=""):
                    case audit.action when 'Lead assigned' then 'Assignment' when 'Stage changed' then 'Stage' else 'Consent' end,
                    audit.actor, audit.action,
                    case audit.action when 'Stage changed' then concat(coalesce(audit.before_value, '—'), ' → ', audit.after_value) else audit.reason end,
-                   audit.target_name, 'Audit', null
+                   audit.target_name, coalesce(endpoint.channel, 'Audit'), null
             from `tabUC Access Audit` audit
+            left join `tabUC Endpoint` endpoint on endpoint.name=audit.target_name and endpoint.lead=audit.lead
             where audit.lead=%(lead)s and audit.action in ('Lead assigned', 'Stage changed', 'Recipient verified', 'Recipient corrected')
             union all
             select concat('consent-', consent.name), consent.occurred_at, 'Consent', consent.recorded_by,

@@ -111,7 +111,8 @@ function quote(item) {
 }
 
 function react(item, emoji) {
-  send({ channel: 'WhatsApp', operation: 'Reply', reply_to: item.item_key, reaction: emoji }, () => { reactingTo.value = '' })
+  send({ channel: 'WhatsApp', operation: 'Reply', reply_to: item.item_key, reaction: emoji,
+    expected_endpoint: endpoint.value.name }, () => { reactingTo.value = '' })
 }
 
 async function attach(event) {
@@ -148,6 +149,7 @@ function submit() {
   const current = draft.value
   send({
     channel: 'WhatsApp',
+    expected_endpoint: endpoint.value.name,
     template: current.template || null,
     operation: current.template ? 'Template' : 'Reply',
     content: current.template || current.attachment?.kind === 'audio' ? '' : current.reply,

@@ -179,6 +179,7 @@ function openCall(record = null) {
     blocked: record ? '' : voice?.blocked_reason || (voice ? '' : 'A verified voice endpoint is required.'),
     outcomes: detail?.calls?.outcomes || activeVoice.value?.outcomes || data.value?.outcomes || [],
     stages: boot.value.stages, device: activeVoice.value?.device, agent: boot.value.full_name,
+    recipient: record?.recipient || voice?.phone_e164, endpoint: voice?.name,
   }
 }
 

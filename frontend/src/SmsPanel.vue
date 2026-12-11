@@ -46,7 +46,7 @@ watch([() => props.visible, () => draft.value.template, () => lead.value.modifie
 function submit() {
   if (!preview.value || endpoint.value?.blocked_reason) return
   const current = draft.value
-  send({ channel: 'SMS', template: current.template }, () => { current.template = '' })
+  send({ channel: 'SMS', template: current.template, expected_endpoint: endpoint.value?.name }, () => { current.template = '' })
 }
 
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })

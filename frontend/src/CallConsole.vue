@@ -5,7 +5,8 @@ import ReferencePanel from './ReferencePanel.vue'
 import { call, callDuration, date, plain, tone } from './api'
 import { callDrafts } from './leadWorkspace'
 
-const props = defineProps({ lead: Object, initial: Object, blocked: String, outcomes: Array, stages: Array, device: String, agent: String })
+const props = defineProps({ lead: Object, initial: Object, blocked: String, outcomes: Array, stages: Array,
+  device: String, agent: String, recipient: String, endpoint: String })
 const emit = defineEmits(['close', 'changed', 'shared'])
 const record = ref(props.initial)
 const mobilePane = ref('call')
@@ -72,6 +73,7 @@ const start = perform(async () => {
   submittedScenario = scenario.value
   const result = await call('send_message', {
     lead: props.lead.name, channel: 'Voice', operation: 'Call', idempotency_key: key, scenario: scenario.value,
+    expected_endpoint: props.endpoint,
   }, true)
   record.value = { intent: result.name, state: result.state, lead: props.lead.name }
   callDrafts.set(result.name, draft)
@@ -133,7 +135,7 @@ onUnmounted(() => {
         <Avatar :label="lead?.lead_name || record?.lead_name" size="lg" />
         <div class="min-w-0 flex-1">
           <div class="text-lg font-semibold">{{ lead?.lead_name || record?.lead_name }}</div>
-          <div class="mt-1 text-sm">{{ lead?.mobile_no || record?.recipient || record?.route }}<span v-if="lead?.uc_programme"> · {{ lead.uc_programme }}</span></div>
+          <div class="mt-1 text-sm">{{ record?.recipient || recipient || record?.route }}<span v-if="lead?.uc_programme"> · {{ lead.uc_programme }}</span></div>
         </div>
         <Badge label="Simulation" theme="amber" />
       </div>
@@ -152,7 +154,7 @@ onUnmounted(() => {
           </div>
           <dl class="dock-details">
             <div><dt>Agent</dt><dd>{{ record?.agent || agent || 'Admissions desk' }}</dd></div>
-            <div><dt>{{ incoming ? 'Caller' : 'Recipient' }}</dt><dd>{{ record?.recipient || lead?.mobile_no || '—' }}</dd></div>
+            <div><dt>{{ incoming ? 'Caller' : 'Recipient' }}</dt><dd>{{ record?.recipient || recipient || '—' }}</dd></div>
             <div><dt>Calling device</dt><dd>{{ record?.device || device || 'Simulated phone' }}</dd></div>
             <div v-if="record?.provider_id"><dt>Provider SID</dt><dd>{{ record.provider_id }}</dd></div>
           </dl>

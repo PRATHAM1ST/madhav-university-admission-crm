@@ -149,6 +149,8 @@ class TestCommunications(FrappeTestCase):
         with self.assertRaises(frappe.ValidationError):
             self.send(idempotency_key=self.prefix + "-without-grant")
         api.record_consent(self.lead, "WhatsApp", "Grant", "Permission for this number", source="Fictional intake form")
+        with self.assertRaises(frappe.ValidationError):
+            self.send(idempotency_key=self.prefix + "-old-endpoint", expected_endpoint=previous)
         self.assertEqual(self.send(idempotency_key=self.prefix + "-with-grant")["state"], "Queued")
         self.assertEqual([row.phone_e164 for row in consent.history(self.lead, "WhatsApp")], ["+919000000005", "+919999999999"])
 
@@ -203,6 +205,10 @@ class TestCommunications(FrappeTestCase):
         api.record_consent(self.lead, "WhatsApp", "Revoke", "Test opt-out after queueing")
         self.assertEqual(dispatch_intent(name), "Suppressed")
         self.assertFalse(frappe.db.exists("UC Dispatch Attempt", {"outbox": name}))
+        with self.assertRaises(frappe.ValidationError):
+            self.send(idempotency_key=self.prefix + "-after-revocation")
+        endpoint = next(row for row in api.lead_detail(self.lead)["endpoints"] if row.channel == "WhatsApp")
+        self.assertEqual(endpoint.consent_state, "Revoked")
 
     def test_recheck_paused_provider(self):
         name = self.send()["name"]

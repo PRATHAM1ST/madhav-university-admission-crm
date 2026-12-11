@@ -252,13 +252,14 @@ def record_consent(lead, channel, action, evidence, event_key=None, source="Reco
 
 
 @frappe.whitelist(methods=["POST"])
-def send_message(lead, channel, idempotency_key, template=None, content="", operation="Template", scenario="Success", reply_to=None, attachment=None, reaction=None):
+def send_message(lead, channel, idempotency_key, template=None, content="", operation="Template", scenario="Success", reply_to=None, attachment=None, reaction=None, expected_endpoint=None):
     require_lead(lead, write=True)
     return queue_intent(lead, channel, idempotency_key, template=template, content=content, operation=operation,
-                        scenario=scenario, reply_to=reply_to, attachment=attachment, reaction=reaction)
+                        scenario=scenario, reply_to=reply_to, attachment=attachment, reaction=reaction,
+                        expected_endpoint=expected_endpoint)
 
 
-def queue_intent(lead, channel, idempotency_key, *, template=None, content="", operation="Template", scenario="Success", campaign=None, actor=None, reference_resource=None, reference_version=None, reply_to=None, attachment=None, reaction=None):
+def queue_intent(lead, channel, idempotency_key, *, template=None, content="", operation="Template", scenario="Success", campaign=None, actor=None, reference_resource=None, reference_version=None, reply_to=None, attachment=None, reaction=None, expected_endpoint=None):
     actor = actor or frappe.session.user
     scenarios = VOICE_SCENARIOS if channel == "Voice" else SCENARIOS
     if channel not in CHANNELS or scenario not in scenarios or operation not in ("Template", "Reply", "Call"):
@@ -286,6 +287,8 @@ def queue_intent(lead, channel, idempotency_key, *, template=None, content="", o
     endpoint = endpoint_for(lead, channel)
     if not endpoint:
         frappe.throw("This lead has no verified channel recipient.")
+    if expected_endpoint and endpoint != expected_endpoint:
+        frappe.throw("The channel recipient changed. Refresh the applicant workspace before sending.")
     if channel == "Voice":
         lock("User", actor)
     # Serializes duplicate commands and consent changes for this endpoint.
