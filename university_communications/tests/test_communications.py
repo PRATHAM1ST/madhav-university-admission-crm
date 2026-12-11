@@ -5,7 +5,7 @@ import uuid
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime
-from university_communications import api, assignments, calls, campaigns, whatsapp
+from university_communications import api, assignments, calls, campaigns, sms, whatsapp
 from university_communications.dispatch import dispatch_intent, sweep
 from university_communications.events import apply_receipt, emit_dummy_receipt
 from university_communications.install import seed_configuration
@@ -97,6 +97,23 @@ class TestCommunications(FrappeTestCase):
         finally:
             frappe.db.set_value("UC Template", doc.name, original)
             frappe.db.delete("UC Access Audit", {"target_name": doc.name, "action": "WhatsApp template reviewed"})
+
+    def test_sms_preview_and_retry_of_a_confirmed_rejection(self):
+        template = frappe.db.get_value("UC Template", {"template_revision_key": "follow-up-sms-en-v1"})
+        preview = sms.preview(self.lead, template)
+        self.assertEqual(preview["recipient"], "+919999999999")
+        self.assertEqual(preview["sender"], "DEMO")
+        rejected = self.send(channel="SMS", template=template, scenario="Rejected")["name"]
+        self.assertEqual(dispatch_intent(rejected), "Failed")
+        self.assertTrue(sms.history(self.lead)["items"][0].can_retry)
+        retried = sms.retry(rejected)
+        self.assertEqual(sms.retry(rejected)["name"], retried["name"])
+        self.assertEqual(retried["content"], preview["body"])
+        timeout = self.send(channel="SMS", template=template, scenario="Timeout",
+                            idempotency_key=self.prefix + "-timeout")["name"]
+        self.assertEqual(dispatch_intent(timeout), "Unknown")
+        with self.assertRaises(frappe.ValidationError):
+            sms.retry(timeout)
 
     def test_duplicate_command_and_conflicting_payload(self):
         one = self.send()

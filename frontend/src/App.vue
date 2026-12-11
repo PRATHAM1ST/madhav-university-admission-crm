@@ -298,6 +298,10 @@ async function leadAction(action, target) {
       { key: 'status', label: 'Simulated result', type: 'select', value: 'Failed', options: [target.channel === 'Voice' ? 'Completed' : 'Delivered', 'Failed'] },
     ], 'Save receipt', values => mutate('simulate_receipt', { name: target.name, ...values, event_key }, 'Simulated receipt saved'))
     if (action === 'cancel') await mutate('cancel_intent', { name: target.name }, 'Queued request cancelled')
+    if (action === 'sms_retry') {
+      await mutate('sms.retry', { name: target.name }, 'SMS retry queued for simulation')
+      followReceipt(lead)
+    }
     if (action === 'complete') await mutate('complete_task', { name: target.name }, 'Follow-up completed')
     if (action === 'reassign') {
       const team = await call('team_members')

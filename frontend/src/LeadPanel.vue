@@ -1,7 +1,7 @@
 <script setup>
 import { computed, inject, onUnmounted, ref } from 'vue'
 import { Badge, Button, Icon, Select } from 'frappe-ui'
-import LeadMessage from './LeadMessage.vue'
+import SmsPanel from './SmsPanel.vue'
 import CallingPanel from './CallingPanel.vue'
 import ReferencePanel from './ReferencePanel.vue'
 import WhatsAppPanel from './WhatsAppPanel.vue'
@@ -24,7 +24,7 @@ const activity = computed(() => [
 
 <template>
   <WhatsAppPanel v-if="id === 'whatsapp'" :visible="visible" />
-  <LeadMessage v-else-if="id === 'sms'" channel="SMS" />
+  <SmsPanel v-else-if="id === 'sms'" :visible="visible" />
   <CallingPanel v-else-if="id === 'calling'" />
   <section v-else class="dock-body h-full">
     <template v-if="id === 'applicant'">

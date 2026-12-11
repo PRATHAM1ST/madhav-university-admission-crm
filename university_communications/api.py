@@ -2,6 +2,7 @@
 from datetime import timedelta
 import json
 import re
+from string import Formatter
 import uuid
 import frappe
 from frappe.utils import cint, get_datetime, now_datetime
@@ -30,6 +31,16 @@ def lock(doctype, name):
 
 def public_intent(doc):
     return {k: doc.get(k) for k in ("name", "lead", "channel", "content", "state", "reason", "creation", "crm_call_log", "sms_segments", "sms_encoding", "scenario")}
+
+
+def render_for_lead(template, lead):
+    names = {name for _, name, _, _ in Formatter().parse(template.body) if name is not None}
+    values = {"first_name": lead.first_name, "programme": lead.uc_programme}
+    variables = {key: values.get(key) for key in names}
+    try:
+        return render_template(template.body, variables), variables
+    except ValueError as exc:
+        frappe.throw(str(exc))
 
 
 @frappe.whitelist()
@@ -271,15 +282,7 @@ def queue_intent(lead, channel, idempotency_key, *, template=None, content="", o
         frappe.throw(error)
     variables = {}
     if operation == "Template":
-        record = frappe.get_doc("CRM Lead", lead)
-        import string
-        names = {n for _, n, _, _ in string.Formatter().parse(tpl.body) if n is not None}
-        values = {"first_name": record.first_name, "programme": record.uc_programme}
-        try:
-            content = render_template(tpl.body, {k: values.get(k) for k in names})
-        except ValueError as exc:
-            frappe.throw(str(exc))
-        variables = {k: values[k] for k in names}
+        content, variables = render_for_lead(tpl, frappe.get_doc("CRM Lead", lead))
     elif operation == "Reply":
         content = checked_text(content, "Message", 2000)
         if reply_to:

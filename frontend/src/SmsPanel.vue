@@ -1,0 +1,91 @@
+<script setup>
+import { computed, inject, ref, watch } from 'vue'
+import { Badge, Button, Select } from 'frappe-ui'
+import { call, date, tone } from './api'
+import { leadDraft, workspaceContext } from './leadWorkspace'
+
+const props = defineProps({ visible: { type: Boolean, default: true } })
+const { detail, boot, sending, action, send } = inject(workspaceContext)
+const lead = computed(() => detail.value.lead)
+const endpoint = computed(() => detail.value.endpoints.find(row => row.channel === 'SMS'))
+const draft = computed(() => leadDraft(lead.value.name, 'SMS'))
+const templates = computed(() => boot.value.templates.filter(row => row.channel === 'SMS' && row.dlt_content_id))
+const preview = ref(null)
+const history = ref([])
+const showMore = ref(false)
+const problem = ref('')
+let count = 35
+let previewRequest = 0
+let historyRequest = 0
+
+async function loadHistory(more = false) {
+  if (!props.visible) return
+  if (more) count += 35
+  const request = ++historyRequest
+  try {
+    const result = await call('sms.history', { lead: lead.value.name, count })
+    if (request !== historyRequest) return
+    history.value = result.items
+    showMore.value = result.has_more
+  } catch (err) { if (request === historyRequest) problem.value = err.message }
+}
+
+watch([() => props.visible, () => detail.value.outbox.filter(row => row.channel === 'SMS').map(row => row.name + row.state).join('|')], () => loadHistory(), { immediate: true })
+watch([() => props.visible, () => draft.value.template, () => lead.value.modified, () => endpoint.value?.name], async ([visible, template]) => {
+  const request = ++previewRequest
+  preview.value = null
+  problem.value = ''
+  if (!visible || !template) return
+  try {
+    const data = await call('sms.preview', { lead: lead.value.name, template })
+    if (request === previewRequest) preview.value = data
+  } catch (err) { if (request === previewRequest) problem.value = err.message }
+}, { immediate: true })
+
+function submit() {
+  if (!preview.value || endpoint.value?.blocked_reason) return
+  const current = draft.value
+  send({ channel: 'SMS', template: current.template }, () => { current.template = '' })
+}
+
+const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
+</script>
+
+<template>
+  <section class="dock-body h-full" aria-label="SMS messaging">
+    <form class="grid gap-3 rounded-8 border border-outline-gray-2 bg-surface-gray-1 p-3" @submit.prevent="submit">
+      <div class="flex flex-wrap justify-between gap-2"><div><h2 class="font-semibold">SMS composer</h2><p class="mt-1 text-sm text-ink-gray-6">To {{ endpoint?.phone_e164 || detail.lead.mobile_no || 'Unverified recipient' }}</p></div><Badge label="Exotel SMS" theme="blue" /></div>
+      <p v-if="endpoint?.blocked_reason" class="text-sm text-ink-gray-7">{{ endpoint.blocked_reason }}</p>
+      <label class="grid gap-1 text-sm">Approved SMS template<Select v-model="draft.template" :options="[{ label: 'Choose a template', value: '' }, ...templates.map(row => ({ label: row.title, value: row.name }))]" /></label>
+      <p v-if="problem" role="alert" class="text-sm text-red-800">{{ problem }}</p>
+      <template v-if="preview">
+        <div class="rounded-8 border border-outline-gray-2 bg-white p-3">
+          <p class="mb-1 text-xs font-medium text-ink-gray-6">Message preview</p>
+          <p class="whitespace-pre-wrap break-words">{{ preview.body }}</p>
+          <div class="mt-2 flex flex-wrap gap-2"><Badge :label="preview.encoding === 'UTF-16' ? 'Unicode (UTF-16)' : preview.encoding" /><Badge :label="`${preview.characters} characters · ${preview.units} units`" /><Badge :label="`${preview.segments} segments · ${currency.format(preview.cost_paise / 100)} simulated`" theme="blue" /></div>
+        </div>
+        <dl class="dock-details">
+          <div v-for="(value, key) in preview.variables" :key="key"><dt>{{ key === 'first_name' ? 'First name' : 'Programme' }}</dt><dd>{{ value }}</dd></div>
+          <div><dt>Sender ID</dt><dd>{{ preview.sender }}</dd></div>
+          <div><dt>DLT template ID</dt><dd>{{ preview.template_id }}</dd></div>
+          <div><dt>DLT entity ID</dt><dd>{{ preview.entity }}</dd></div>
+        </dl>
+      </template>
+      <div class="flex justify-end"><Button type="submit" variant="solid" icon-left="lucide-send" :loading="sending" :disabled="!preview || !!endpoint?.blocked_reason">Queue SMS</Button></div>
+    </form>
+    <h2 class="mb-2 mt-4 text-lg font-semibold">Delivery history</h2>
+    <p v-if="!history.length" class="dock-empty">No SMS requests for this applicant.</p>
+    <article v-for="item in history" :key="item.name" class="grid gap-1 border-b border-outline-gray-2 py-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2"><time class="text-sm text-ink-gray-6">{{ date(item.creation, true) }}</time><Badge :label="item.state === 'Accepted' ? 'Provider accepted' : item.state" :theme="tone(item.state)" /></div>
+      <p class="whitespace-pre-wrap break-words">{{ item.content }}</p>
+      <p v-if="item.sms_segments" class="text-xs text-ink-gray-6">{{ item.sms_encoding }} · {{ item.sms_segments }} segments</p>
+      <p v-if="['Unknown', 'Failed', 'Suppressed', 'Cancelled'].includes(item.state)" class="text-sm text-ink-gray-7">{{ item.reason }}</p>
+      <div class="flex flex-wrap gap-2">
+        <Button v-if="item.can_retry && !endpoint?.blocked_reason" variant="outline" size="sm" @click="action('sms_retry', item)">Retry rejected SMS</Button>
+        <Button v-if="item.state === 'Unknown'" variant="ghost" size="sm" @click="action('receipt', { ...item, channel: 'SMS' })">Resolve simulation</Button>
+        <Button v-if="item.state === 'Queued'" variant="ghost" size="sm" @click="action('cancel', item)">Cancel request</Button>
+      </div>
+    </article>
+    <Button v-if="showMore" variant="ghost" size="sm" @click="loadHistory(true)">Load older SMS</Button>
+  </section>
+</template>
