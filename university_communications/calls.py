@@ -6,20 +6,37 @@ import struct
 import wave
 
 import frappe
-from frappe.utils import now_datetime
+from frappe.utils import get_datetime, now_datetime
 
-from university_communications.api import add_note, checked_text, lock
+from university_communications.api import add_note, checked_text, lock, update_lead
 from university_communications.assignments import counsellors
-from university_communications.domain import VOICE_TERMINAL, fingerprint, normalize_phone
+from university_communications.domain import STAGES, VOICE_TERMINAL, fingerprint, normalize_phone
 from university_communications.events import apply_dummy_status
 from university_communications.permissions import require_lead, require_manager, require_staff
 from university_communications.policy import audit
 
-OUTCOMES = ("Interested", "Application guidance", "Callback requested", "Not interested", "No contact", "Wrong number", "Other")
+OUTCOMES = (
+    "Interested", "Not interested", "Callback requested", "No answer", "Wrong number", "Parent contacted",
+    "Application assistance required", "Documents pending", "Fee discussion required", "Campus visit requested",
+    "Application guidance", "No contact", "Other",
+)
 MEDIUM = "Admissions Connect dummy"
-CALL_FIELDS = ["name", "reference_docname", "type", "status", "caller", "receiver", "duration",
-               "start_time", "uc_connected_at", "uc_route", "uc_outcome", "uc_call_comment", "uc_call_follow_up"]
-INTENT_FIELDS = ["name", "lead", "state", "reason", "creation", "crm_call_log", "scenario", "requested_by"]
+CALL_FIELDS = ["name", "id", "from", "to", "reference_docname", "type", "status", "caller", "receiver", "duration",
+               "start_time", "creation", "uc_connected_at", "uc_route", "uc_outcome", "uc_call_comment", "uc_call_follow_up"]
+INTENT_FIELDS = ["name", "lead", "state", "reason", "creation", "crm_call_log", "scenario", "requested_by", "provider_object_id"]
+ACTIVE_STATES = ("Queued", "Dispatching", "Accepted", "Ringing", "In Progress", "Unknown")
+
+
+def agent_has_call(user):
+    return bool(frappe.db.get_value("UC Outbox", {
+        "channel": "Voice", "requested_by": user, "state": ["in", ACTIVE_STATES],
+    }, for_update=True) or frappe.db.get_value("CRM Call Log", {
+        "medium": MEDIUM, "type": "Incoming", "receiver": user, "status": ["in", ["Ringing", "In Progress"]],
+    }, for_update=True))
+
+
+def device_for(user):
+    return frappe.db.get_value("CRM Telephony Agent", {"user": user}, "mobile_no") or "+910000000001"
 
 
 def call_rows(intents, logs):
@@ -52,10 +69,13 @@ def call_rows(intents, logs):
             "intent": intent.name if intent else None,
             "call_log": log.name if log else None,
             "lead": lead, "lead_name": lead_names.get(lead, lead or "Unlinked caller"),
-            "creation": intent.creation if intent else log.start_time,
+            "creation": intent.creation if intent else log.start_time or log.creation,
             "state": intent.state if intent else log.status,
             "scenario": intent.scenario if intent else None,
             "reason": intent.reason if intent else "",
+            "provider_id": (intent.provider_object_id if intent else None) or (log.id if log else None),
+            "recipient": (log.get("to") if log.type == "Outgoing" else log.get("from")) if log else None,
+            "device": (log.get("from") if log.type == "Outgoing" else log.get("to")) if log else None,
             "direction": log.type if log else "Outgoing",
             "agent": users.get(agent, agent),
             "duration": log.duration if log else None,
@@ -66,7 +86,7 @@ def call_rows(intents, logs):
             "follow_up": log.uc_call_follow_up if log else None,
             "recording": recordings.get(log.name, "Absent") if log else "Absent",
         })
-    return sorted(records, key=lambda row: row["creation"], reverse=True)
+    return sorted(records, key=lambda row: (str(row["creation"] or ""), row["id"]), reverse=True)
 
 
 @frappe.whitelist()
@@ -79,9 +99,23 @@ def history(lead=None):
     if lead:
         filters["lead"] = lead
         incoming["reference_docname"] = lead
-    intents = frappe.get_list("UC Outbox", filters=filters, fields=INTENT_FIELDS, order_by="creation desc", limit_page_length=100)
-    logs = frappe.get_list("CRM Call Log", filters=incoming, fields=CALL_FIELDS, order_by="creation desc", limit_page_length=100)
+    intents = frappe.get_list("UC Outbox", filters=filters, fields=INTENT_FIELDS, order_by="creation desc, name desc", limit_page_length=100)
+    logs = frappe.get_list("CRM Call Log", filters=incoming, fields=CALL_FIELDS, order_by="start_time desc, name desc", limit_page_length=100)
     return {"items": call_rows(intents, logs)[:100], "outcomes": OUTCOMES}
+
+
+@frappe.whitelist()
+def active_call():
+    require_staff()
+    user = frappe.session.user
+    outgoing = frappe.get_list("UC Outbox", filters={
+        "channel": "Voice", "requested_by": user, "state": ["in", ACTIVE_STATES],
+    }, fields=INTENT_FIELDS, order_by="creation desc, name desc", limit_page_length=1)
+    incoming = frappe.get_list("CRM Call Log", filters={
+        "medium": MEDIUM, "type": "Incoming", "receiver": user, "status": ["in", ["Ringing", "In Progress"]],
+    }, fields=CALL_FIELDS, order_by="start_time desc, name desc", limit_page_length=1)
+    records = call_rows(outgoing, incoming)
+    return {"record": records[0] if records else None, "outcomes": OUTCOMES, "device": device_for(user)}
 
 
 @frappe.whitelist()
@@ -123,7 +157,7 @@ def permitted_log(name, write=False):
 
 
 @frappe.whitelist(methods=["POST"])
-def wrap_up(name, outcome, note="", follow_up=None):
+def wrap_up(name, outcome, note="", follow_up=None, stage=None, next_action=""):
     call = permitted_log(name, write=True)
     require_lead(call.reference_docname, write=True, for_update=True)
     lock("CRM Call Log", name)
@@ -131,9 +165,15 @@ def wrap_up(name, outcome, note="", follow_up=None):
     if outcome not in OUTCOMES:
         frappe.throw("Choose a call outcome.")
     note = checked_text(note, "Call note", 1700, required=False)
+    next_action = checked_text(next_action, "Next action", 160, required=False)
+    if stage and stage not in STAGES:
+        frappe.throw("Choose a valid admission stage.")
     if outcome == "Callback requested" and not follow_up:
         frappe.throw("Set a follow-up time for the callback.")
-    digest = fingerprint({"outcome": outcome, "note": note, "follow_up": follow_up or None})
+    summary_key = {"outcome": outcome, "note": note, "follow_up": follow_up or None}
+    if stage or next_action:
+        summary_key.update(stage=stage, next_action=next_action)
+    digest = fingerprint(summary_key)
     if call.uc_wrap_hash:
         if call.uc_wrap_hash != digest:
             frappe.throw("This call already has a saved summary.")
@@ -141,7 +181,11 @@ def wrap_up(name, outcome, note="", follow_up=None):
     if call.status not in VOICE_TERMINAL or call.status in {"Cancelled", "Suppressed"}:
         frappe.throw("Wait for a final call status before saving the summary.")
     summary = f"{call.type} call · {outcome}" + (f"\n{note}" if note else "")
+    if next_action:
+        summary += f"\nNext action: {next_action}"
     comment = add_note(call.reference_docname, summary, follow_up)["name"]
+    if stage:
+        update_lead(call.reference_docname, stage=stage)
     frappe.db.set_value("CRM Call Log", name, {
         "uc_outcome": outcome, "uc_call_comment": comment, "uc_call_follow_up": follow_up,
         "uc_wrap_hash": digest,
@@ -151,8 +195,10 @@ def wrap_up(name, outcome, note="", follow_up=None):
 
 
 @frappe.whitelist(methods=["POST"])
-def simulate_inbound(phone, event_key):
+def simulate_inbound(phone, event_key, scenario="Connected"):
     require_manager()
+    if scenario not in ("Connected", "Ringing", "Missed"):
+        frappe.throw("Choose an inbound simulation.")
     try:
         caller = normalize_phone(phone)
     except ValueError as exc:
@@ -179,25 +225,63 @@ def simulate_inbound(phone, event_key):
     route = "Admissions desk"
     if receiver:
         route = "Assigned counsellor"
+        lock("User", receiver.name)
+        if agent_has_call(receiver.name):
+            receiver = None
+            route = "Admissions desk · counsellor busy"
     elif not lead:
         route += " · shared number" if matches else " · unknown caller"
-    # A desk handoff has no connected agent in the simulator.
+    else:
+        route += " · counsellor unavailable"
+    state = {"Connected": "Completed", "Ringing": "Ringing", "Missed": "No Answer"}[scenario] if receiver else "No Answer"
+    now = now_datetime()
     call = frappe.get_doc({
         "doctype": "CRM Call Log", "id": sid, "from": caller, "to": "+910000000000",
-        "type": "Incoming", "status": "Completed" if receiver else "No Answer",
-        "telephony_medium": "Manual", "medium": MEDIUM,
+        "type": "Incoming", "status": state,
+        "telephony_medium": "Exotel", "medium": MEDIUM,
         "receiver": receiver.name if receiver else None, "reference_doctype": "CRM Lead",
-        "reference_docname": lead.name if lead else None, "start_time": now_datetime(), "end_time": now_datetime(),
-        "duration": 42 if receiver else 0, "uc_route": route,
+        "reference_docname": lead.name if lead else None, "start_time": now, "end_time": now if state != "Ringing" else None,
+        "duration": 42 if state == "Completed" else 0, "uc_route": route,
     }).insert(ignore_permissions=True)
     if lead:
         frappe.get_doc({
             "doctype": "UC Recording Asset", "lead": lead.name, "crm_call_log": call.name,
-            "provider_account": account, "state": "Ready" if receiver else "Absent",
-            "reason": "Synthetic playback sample." if receiver else "No simulated connection.",
+            "provider_account": account, "state": {"Completed": "Ready", "Ringing": "Pending"}.get(state, "Absent"),
+            "reason": "Synthetic playback sample." if state == "Completed" else "No simulated connection.",
         }).insert(ignore_permissions=True)
     audit("Inbound call simulated", lead=call.reference_docname, target=call.name, reason=route)
     return {"call_log": call.name, "route": route, "lead": call.reference_docname, "agent": receiver.full_name if receiver else None}
+
+
+@frappe.whitelist(methods=["POST"])
+def inbound_action(name, action):
+    doc = permitted_log(name, write=True)
+    if doc.type != "Incoming" or doc.receiver != frappe.session.user:
+        frappe.throw("This incoming call was assigned to another counsellor.", frappe.PermissionError)
+    transitions = {"Answer": ("Ringing", "In Progress"), "Miss": ("Ringing", "No Answer"),
+                   "End": ("In Progress", "Completed")}
+    if action not in transitions:
+        frappe.throw("Choose an incoming call action.")
+    expected, state = transitions[action]
+    lock("CRM Call Log", name)
+    doc.reload()
+    if doc.status == state:
+        return call_rows([], [doc])[0]
+    if doc.status != expected:
+        frappe.throw("The incoming call has already changed status.")
+    now = now_datetime()
+    values = {"status": state}
+    if action == "Answer":
+        values["uc_connected_at"] = now
+    else:
+        duration = int((now - get_datetime(doc.uc_connected_at)).total_seconds()) if doc.uc_connected_at else 0
+        values.update(end_time=now, duration=max(0, duration))
+        recording = frappe.db.get_value("UC Recording Asset", {"crm_call_log": name, "state": "Pending"})
+        if recording:
+            frappe.db.set_value("UC Recording Asset", recording, "state", "Ready" if action == "End" else "Absent")
+    frappe.db.set_value("CRM Call Log", name, values)
+    doc.reload()
+    return call_rows([], [doc])[0]
 
 
 @lru_cache(maxsize=1)

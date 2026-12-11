@@ -11,6 +11,7 @@ const filters = [
   { value: 'wrap', label: 'Needs summary', matches: row => row.lead && row.call_log && !row.outcome && ['Completed', 'Busy', 'No Answer', 'Failed'].includes(row.state) },
   { value: 'unknown', label: 'Needs reconciliation', matches: row => row.state === 'Unknown' },
   { value: 'ready', label: 'Sample recordings', matches: row => row.recording === 'Ready' },
+  { value: 'missed', label: 'Missed incoming calls', matches: row => row.direction === 'Incoming' && row.state === 'No Answer' },
 ]
 const filter = ref('all')
 const search = ref('')

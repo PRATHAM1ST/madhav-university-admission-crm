@@ -251,6 +251,8 @@ def queue_intent(lead, channel, idempotency_key, *, template=None, content="", o
     endpoint = endpoint_for(lead, channel)
     if not endpoint:
         frappe.throw("This lead has no verified channel recipient.")
+    if channel == "Voice":
+        lock("User", actor)
     # Serializes duplicate commands and consent changes for this endpoint.
     lock("UC Endpoint", endpoint)
     old = frappe.db.get_value("UC Outbox", {"idempotency_key": key})
@@ -259,6 +261,10 @@ def queue_intent(lead, channel, idempotency_key, *, template=None, content="", o
         if old.payload_hash != payload_hash:
             frappe.throw("This request key was already used with different content.")
         return public_intent(old)
+    if channel == "Voice":
+        from university_communications.calls import agent_has_call
+        if agent_has_call(actor):
+            frappe.throw("Resolve or end the active call before starting another.")
     tpl = frappe.get_doc("UC Template", template) if template else None
     error = eligibility(endpoint, actor=actor, template=tpl, operation=operation)
     if error:

@@ -38,6 +38,8 @@ const offset = ref(0)
 const selected = ref([])
 const distribution = ref(null)
 const consoleCall = ref(null)
+const activeVoice = ref(null)
+const presentedInbound = new Set()
 const performanceRevision = ref(0)
 const referenceRevision = ref(0)
 const referenceLead = ref('')
@@ -50,6 +52,8 @@ let request = 0
 let searchTimer
 let feedbackTimer
 let pollTimer
+let callTimer
+let readingActive = false
 const pendingSends = new Map()
 
 function notify(message, theme = 'green') {
@@ -76,7 +80,6 @@ function route() {
   data.value = null
   selected.value = []
   distribution.value = null
-  consoleCall.value = null
   referenceLead.value = ''
   clearTimeout(pollTimer)
   load()
@@ -133,13 +136,19 @@ watch([stage, filter], () => { selected.value = []; offset.value = 0; load({ qui
 
 onMounted(async () => {
   busy.value = true
-  try { boot.value = await call('bootstrap'); route() }
+  try {
+    boot.value = await call('bootstrap')
+    route()
+    pollActiveCall()
+    callTimer = setInterval(pollActiveCall, 4500)
+  }
   catch (err) { error.value = err.message; busy.value = false }
   window.addEventListener('hashchange', route)
 })
 onUnmounted(() => {
   window.removeEventListener('hashchange', route)
   for (const timer of [searchTimer, feedbackTimer, pollTimer]) clearTimeout(timer)
+  clearInterval(callTimer)
 })
 
 function paginate(direction) {
@@ -159,18 +168,38 @@ async function distributed(count) {
 }
 
 function openCall(record = null) {
-  const detail = page.value === 'lead' ? data.value : null
+  const detail = page.value === 'lead' && (!record || record.lead === leadId.value) ? data.value : null
   const voice = detail?.endpoints.find(item => item.channel === 'Voice')
+  if (!record && activeVoice.value?.record) {
+    openCall(activeVoice.value.record)
+    return
+  }
   consoleCall.value = {
     lead: detail?.lead, initial: record,
     blocked: record ? '' : voice?.blocked_reason || (voice ? '' : 'A verified voice endpoint is required.'),
-    outcomes: (detail?.calls || data.value).outcomes,
+    outcomes: detail?.calls?.outcomes || activeVoice.value?.outcomes || data.value?.outcomes || [],
+    stages: boot.value.stages, device: activeVoice.value?.device, agent: boot.value.full_name,
   }
+}
+
+async function pollActiveCall() {
+  if (readingActive || document.hidden) return
+  readingActive = true
+  try {
+    activeVoice.value = await call('calls.active_call')
+    const record = activeVoice.value.record
+    if (record?.direction === 'Incoming' && record.state === 'Ringing' && !consoleCall.value && !presentedInbound.has(record.id)) {
+      presentedInbound.add(record.id)
+      openCall(record)
+    }
+  } catch { /* preserve the last known state until the next poll */ }
+  finally { readingActive = false }
 }
 
 function callChanged(message) {
   if (message) notify(message)
   load({ quiet: true })
+  pollActiveCall()
 }
 
 function refreshCommunication(lead) {
@@ -187,10 +216,11 @@ function inboundCall() {
   const event_key = crypto.randomUUID()
   openDialog('Simulate inbound routing', 'Use a demo applicant’s phone number to test who receives the call. Shared or unknown numbers route to the admissions desk.', [
     { key: 'phone', label: 'Caller number', type: 'tel', required: true, placeholder: '+91…' },
-  ], 'Simulate incoming call', async ({ phone }) => {
-    const result = await call('calls.simulate_inbound', { phone, event_key }, true)
+    { key: 'scenario', label: 'Simulated call', type: 'select', value: 'Ringing', options: ['Ringing', 'Missed', 'Connected'] },
+  ], 'Simulate incoming call', async ({ phone, scenario }) => {
+    const result = await call('calls.simulate_inbound', { phone, scenario, event_key }, true)
     notify(result.agent ? `Routed to ${result.agent}` : result.route, result.agent ? 'green' : 'amber')
-    await load({ quiet: true })
+    callChanged()
   })
 }
 function followReceipt(id, tries = 0) {
@@ -349,7 +379,10 @@ const workflow = [
       <div class="workspace-main">
         <header class="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-outline-gray-2 px-4 py-2 sm:px-5">
           <div class="flex items-center gap-2 text-base"><Button class="mobile-nav" variant="ghost" icon="lucide-menu" aria-label="Open navigation" @click="menu = true" /><button class="text-ink-gray-6 hover:underline" @click="go('leads')">Admissions</button><Icon name="lucide-chevron-right" class="size-3.5 text-ink-gray-5" /><span class="font-medium">{{ pageTitle }}</span></div>
-          <div class="flex items-center gap-2"><Badge label="Simulation mode" theme="amber" /><Button icon="lucide-refresh-cw" variant="ghost" aria-label="Refresh workspace" @click="load({ quiet: true })" /></div>
+          <div class="flex items-center gap-2">
+            <Button v-if="activeVoice?.record" variant="outline" :icon-left="activeVoice.record.direction === 'Incoming' ? 'lucide-phone-incoming' : 'lucide-phone'" @click="openCall(activeVoice.record)">{{ activeVoice.record.state === 'Unknown' ? 'Call awaiting review' : 'Active call' }} · {{ activeVoice.record.lead_name }}</Button>
+            <Badge label="Simulation mode" theme="amber" /><Button icon="lucide-refresh-cw" variant="ghost" aria-label="Refresh workspace" @click="load({ quiet: true }); pollActiveCall()" />
+          </div>
         </header>
         <main id="workspace-content" class="workspace-scroll p-4 sm:p-6" tabindex="-1">
           <Alert v-if="error" theme="red" :title="error" />
@@ -407,7 +440,7 @@ const workflow = [
     <Dialog v-model:open="menu" title="Workspace"><div class="flex flex-col gap-1"><SidebarItem v-for="[id, label, icon] in availableNav" :key="id" :label="label" :icon="id === 'performance' ? icon : `lucide-${icon}`" :active="page === id" @click="go(id)" /><SidebarItem label="Open Frappe CRM" icon="lucide-external-link" href="/crm" /><SidebarItem label="Sign out" icon="lucide-log-out" @click="signOut" /></div></Dialog>
     <WorkspaceDialog :dialog="modal" @close="modal = null" @saved="modal = null" />
     <DistributionDialog v-if="distribution" :leads="distribution" @close="distribution = null" @distributed="distributed" />
-    <CallConsole v-if="consoleCall" v-bind="consoleCall" @close="consoleCall = null" @changed="callChanged" @shared="refreshCommunication" />
+    <CallConsole v-if="consoleCall" :key="consoleCall.initial?.id || consoleCall.lead?.name" v-bind="consoleCall" @close="consoleCall = null" @changed="callChanged" @shared="refreshCommunication" />
     <Dialog v-if="referenceLead" :open="true" title="Counselling reference" size="3xl" @update:open="open => !open && (referenceLead = '')">
       <div class="max-h-[65dvh] overflow-y-auto">
         <ReferencePanel :lead-id="referenceLead" allow-interest @queued="refreshCommunication(referenceLead)" @interest="load({ quiet: true })" />

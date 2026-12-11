@@ -45,7 +45,8 @@ def dispatch_intent(name):
     ep = frappe.get_doc("UC Endpoint", doc.endpoint)
     agent = "+910000000001"
     if doc.channel == "Voice":
-        agent = frappe.db.get_value("CRM Telephony Agent", {"user": doc.requested_by}, "mobile_no") or agent
+        from university_communications.calls import device_for
+        agent = device_for(doc.requested_by)
     try:
         variables = json.loads(doc.variables_json) if isinstance(doc.variables_json, str) else doc.variables_json
         options = {"template": tpl.as_dict() if tpl else None, "variables": variables}

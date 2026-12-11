@@ -1,7 +1,8 @@
 <script setup>
 import { computed, inject, onUnmounted, ref } from 'vue'
-import { Alert, Badge, Button, Icon, Select } from 'frappe-ui'
+import { Badge, Button, Icon, Select } from 'frappe-ui'
 import LeadMessage from './LeadMessage.vue'
+import CallingPanel from './CallingPanel.vue'
 import ReferencePanel from './ReferencePanel.vue'
 import WhatsAppPanel from './WhatsAppPanel.vue'
 import { date, plain, tone } from './api'
@@ -14,7 +15,6 @@ const visible = ref(props.params?.api.isVisible ?? true)
 const visibility = props.params?.api.onDidVisibilityChange(event => { visible.value = event.isVisible })
 onUnmounted(() => visibility?.dispose())
 const lead = computed(() => detail.value.lead)
-const voice = computed(() => detail.value.endpoints.find(row => row.channel === 'Voice'))
 const activity = computed(() => [
   ...detail.value.outbox.map(row => ({ ...row, label: row.channel, key: 'out-' + row.name })),
   ...detail.value.incoming.map(row => ({ ...row, label: 'Incoming WhatsApp', key: 'in-' + row.name })),
@@ -25,6 +25,7 @@ const activity = computed(() => [
 <template>
   <WhatsAppPanel v-if="id === 'whatsapp'" :visible="visible" />
   <LeadMessage v-else-if="id === 'sms'" channel="SMS" />
+  <CallingPanel v-else-if="id === 'calling'" />
   <section v-else class="dock-body h-full">
     <template v-if="id === 'applicant'">
       <div class="grid gap-4">
@@ -40,15 +41,6 @@ const activity = computed(() => [
         <a class="flex items-center gap-2 text-sm hover:underline" :href="`/app/crm-lead/${lead.name}`"><Icon name="lucide-external-link" class="size-4" /> Open in Frappe</a>
         <details><summary class="cursor-pointer text-sm font-medium">Contact permissions</summary><div v-for="ep in detail.endpoints" :key="ep.name" class="mt-2 flex flex-wrap items-center justify-between gap-2"><span>{{ ep.channel }}</span><Badge :label="ep.blocked_reason ? 'Paused' : 'Allowed'" :theme="ep.blocked_reason ? 'amber' : 'green'" /><Button size="sm" variant="ghost" @click="action('consent', ep)">{{ ep.has_consent ? 'Revoke' : 'Record' }}</Button></div></details>
       </div>
-    </template>
-    <template v-else-if="id === 'calling'">
-      <div class="mb-3 flex flex-wrap justify-between gap-2"><h2 class="text-lg font-semibold">Call history</h2><Button variant="solid" icon-left="lucide-phone" :disabled="!voice || !!voice.blocked_reason" @click="action('call')">Simulate call</Button></div>
-      <Alert v-if="voice?.blocked_reason" :title="voice.blocked_reason" theme="amber" />
-      <p v-if="!detail.calls.items.length" class="dock-empty">No calls logged for this applicant.</p>
-      <button v-for="record in detail.calls.items" :key="record.id" class="dock-row w-full text-left hover:bg-surface-gray-1" @click="action('call', record)">
-        <span>{{ record.outcome || record.direction + ' call' }}<span class="block text-sm text-ink-gray-6">{{ date(record.creation, true) }}</span></span>
-        <Badge :label="record.state === 'In Progress' ? 'Connected' : record.state" :theme="tone(record.state)" />
-      </button>
     </template>
     <template v-else-if="id === 'activity'">
       <p v-if="!activity.length" class="dock-empty">Applicant activity will appear here.</p>

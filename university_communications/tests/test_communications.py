@@ -233,6 +233,32 @@ class TestCommunications(FrappeTestCase):
         with self.assertRaises(frappe.PermissionError):
             calls.recording(call)
 
+    def test_active_call_is_restored_per_agent_and_blocks_parallel_voice_commands(self):
+        args = {"channel": "Voice", "template": None, "operation": "Call", "scenario": "Connected"}
+        intent = self.send(**args)["name"]
+        self.assertEqual(self.send(**args)["name"], intent)
+        self.assertEqual(calls.active_call()["record"]["intent"], intent)
+        with self.assertRaises(frappe.ValidationError):
+            self.send(**args, idempotency_key=self.prefix + "-another")
+        frappe.set_user(self.users[1])
+        self.assertIsNone(calls.active_call()["record"])
+        frappe.set_user(self.users[0])
+        dispatch_intent(intent)
+        emit_dummy_receipt(intent)
+        self.assertEqual(calls.active_call()["record"]["state"], "In Progress")
+        calls.end(intent)
+        self.assertIsNone(calls.active_call()["record"])
+
+    def test_inbound_ringing_uses_the_recipient_agent_console(self):
+        frappe.set_user(self.users[2])
+        inbound = calls.simulate_inbound("+919999999999", self.prefix, "Ringing")
+        frappe.set_user(self.users[0])
+        name = inbound["call_log"]
+        self.assertEqual(calls.active_call()["record"]["state"], "Ringing")
+        self.assertEqual(calls.inbound_action(name, "Answer")["state"], "In Progress")
+        self.assertEqual(calls.inbound_action(name, "End")["recording"], "Ready")
+        self.assertIsNone(calls.active_call()["record"])
+
     def test_inbound_routes_to_active_owner_and_deduplicates_provider_event(self):
         with self.assertRaises(frappe.PermissionError):
             calls.simulate_inbound("+919999999999", self.prefix)

@@ -6,6 +6,7 @@ export const panelTitles = Object.freeze({
   activity: 'Activity', notes: 'Notes', tasks: 'Follow-ups', reference: 'Reference library',
 })
 export const drafts = reactive(new Map())
+export const callDrafts = reactive(new Map())
 export const layouts = new Map()
 
 export function leadDraft(lead, channel) {
