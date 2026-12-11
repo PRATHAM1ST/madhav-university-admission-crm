@@ -52,6 +52,8 @@ async function load(older = false) {
   const request = ++latestRequest
   const area = scroll.value
   const oldHeight = area?.scrollHeight || 0
+  const oldTop = area?.scrollTop || 0
+  const restoring = !items.value.length && !query.value.trim() && !older
   const atBottom = !area || area.scrollTop + area.clientHeight + 60 >= oldHeight
   loading.value = true
   problem.value = ''
@@ -69,9 +71,12 @@ async function load(older = false) {
     if (older) before.value = result.before
     unread.value = result.unread
     await nextTick()
-    if (!area) return
-    if (older) area.scrollTop += area.scrollHeight - oldHeight
-    else if (atBottom || !oldHeight) area.scrollTop = area.scrollHeight
+    const rendered = scroll.value
+    if (!rendered) return
+    if (older) rendered.scrollTop = oldTop + rendered.scrollHeight - oldHeight
+    else if (restoring && draft.value.chatScroll && !draft.value.chatScroll.bottom) rendered.scrollTop = draft.value.chatScroll.top
+    else if (query.value.trim()) rendered.scrollTop = 0
+    else if (atBottom || !oldHeight) rendered.scrollTop = rendered.scrollHeight
   } catch (err) {
     if (request === latestRequest) problem.value = err.message
   } finally {
@@ -96,6 +101,13 @@ watch(query, () => {
   }, 250)
 })
 onBeforeUnmount(() => { latestRequest++; clearTimeout(searchTimer) })
+
+function rememberScroll(event) {
+  const area = event.currentTarget
+  if (!query.value.trim() && area.clientHeight) {
+    draft.value.chatScroll = { top: area.scrollTop, bottom: area.scrollTop + area.clientHeight + 60 >= area.scrollHeight }
+  }
+}
 
 async function markRead() {
   if (!lastIncoming.value) return
@@ -174,7 +186,7 @@ function submit() {
       <p v-if="problem" role="alert" class="text-sm text-red-800">{{ problem }}</p>
       <ChannelConsent channel="WhatsApp" :endpoint="endpoint" />
     </header>
-    <div ref="scroll" class="wa-conversation" aria-label="Message history">
+    <div ref="scroll" class="wa-conversation" aria-label="Message history" @scroll.passive="rememberScroll">
       <Button v-if="before" class="mx-auto" variant="outline" :loading="loading" @click="load(true)">Load older</Button>
       <p v-if="!items.length" class="dock-empty">{{ loading ? 'Loading messages…' : query ? 'No matching messages.' : 'No messages yet.' }}</p>
       <template v-for="(item, index) in items" :key="item.item_key">
