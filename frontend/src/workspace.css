@@ -112,7 +112,8 @@ body { @apply bg-surface-base text-base text-ink-gray-9 antialiased; }
 .wa-search { @apply mt-2 flex min-w-0 items-center gap-1 rounded-8 bg-surface-gray-2 px-2; }
 .wa-search input { @apply w-full min-w-0 rounded-8 border-0 bg-transparent px-1.5 py-1 text-sm; }
 .wa-notice { @apply mt-2 rounded-8 bg-red-50 px-2.5 py-1.5 text-xs text-red-800; }
-.wa-conversation { @apply flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3 py-3 sm:px-4; background: #f2f6f4; overscroll-behavior: contain; }
+/* Keep visually hidden delivery labels inside the chat scroll area. */
+.wa-conversation { @apply relative flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3 py-3 sm:px-4; background: #f2f6f4; overscroll-behavior: contain; }
 .wa-conversation > * { flex-shrink: 0; }
 .wa-composer { @apply grid min-w-0 shrink-0 gap-2 border-t border-outline-gray-2 bg-surface-base px-3 py-2.5 sm:px-4; }
 .wa-reply-content { @apply grid min-w-0 gap-1.5; }
