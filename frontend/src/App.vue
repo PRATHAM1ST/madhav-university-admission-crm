@@ -50,7 +50,7 @@ let request = 0
 let searchTimer
 let feedbackTimer
 let pollTimer
-let pendingSend
+const pendingSends = new Map()
 
 function notify(message, theme = 'green') {
   feedback.value = { message, theme }
@@ -78,7 +78,6 @@ function route() {
   distribution.value = null
   consoleCall.value = null
   referenceLead.value = ''
-  pendingSend = null
   clearTimeout(pollTimer)
   load()
 }
@@ -198,13 +197,14 @@ function followReceipt(id, tries = 0) {
   }, 1500)
 }
 async function sendMessage(args, reset) {
+  if (sending.value) return
   const lead = leadId.value
   const signature = JSON.stringify({ lead, ...args })
-  if (pendingSend?.signature !== signature) pendingSend = { signature, key: crypto.randomUUID() }
+  if (!pendingSends.has(signature)) pendingSends.set(signature, crypto.randomUUID())
   sending.value = true
   try {
-    await call('send_message', { lead, ...args, idempotency_key: pendingSend.key }, true)
-    pendingSend = null
+    await call('send_message', { lead, ...args, idempotency_key: pendingSends.get(signature) }, true)
+    pendingSends.delete(signature)
     reset()
     notify('Message queued for simulation')
     await load({ quiet: true })
@@ -354,7 +354,7 @@ const workflow = [
             <ReferencePanel :manager="boot.is_manager" :revision="referenceRevision" />
           </div>
           <div v-else-if="busy && !data && page !== 'workflow'" class="grid place-items-center py-24"><Spinner class="size-5" /></div>
-          <LeadDetail v-else-if="page === 'lead' && data" :key="leadId" :data="data" :boot="boot" :sending="sending" @action="leadAction" @send="sendMessage" @update="values => simpleAction('update_lead', { name: leadId, ...values }, 'Enquiry updated')" />
+          <LeadDetail v-else-if="page === 'lead' && data" :key="leadId" :data="data" :boot="boot" :sending="sending" @action="leadAction" @send="sendMessage" @refresh="refreshCommunication" @update="values => simpleAction('update_lead', { name: leadId, ...values }, 'Enquiry updated')" />
           <div v-else-if="(page === 'leads' || page === 'followups') && data" class="mx-auto flex max-w-screen-xl flex-col gap-5">
             <header class="flex flex-wrap items-start justify-between gap-3"><div><h1 class="text-2xl font-semibold">{{ page === 'leads' ? 'Admissions leads' : 'Scheduled follow-ups' }}</h1><p class="mt-1.5 text-base text-ink-gray-6">{{ page === 'leads' ? (boot.is_manager ? 'Manage enquiries across your admissions team.' : 'Manage enquiries assigned to you.') : 'Open follow-ups in due order. All times are in IST.' }}</p></div><Button v-if="page === 'leads'" variant="solid" icon-left="lucide-plus" @click="newLead">New lead</Button></header>
             <div v-if="data.stats" class="grid grid-cols-2 overflow-hidden rounded-8 border border-outline-gray-2 md:grid-cols-4" aria-label="Admissions overview">

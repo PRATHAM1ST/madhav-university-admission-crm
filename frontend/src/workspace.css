@@ -54,6 +54,35 @@ body { @apply bg-surface-base text-base text-ink-gray-9 antialiased; }
 .call-reference-layout.with-reference { @apply lg:grid-cols-[minmax(0,11fr)_minmax(0,9fr)]; }
 .call-reference-scroll { @apply min-w-0 overflow-y-auto; max-height: min(58dvh, calc(100dvh - 18rem)); }
 .call-reference-layout:not(.with-reference) .call-reference-scroll { max-height: 64dvh; }
+.lead-workspace { margin-inline: auto; max-width: 1600px; }
+.lead-masthead { @apply mb-4 flex flex-wrap items-center gap-3 rounded-8 border border-outline-gray-2 bg-surface-base px-4 py-3; }
+.dock-toolbar { @apply flex flex-wrap items-center gap-2 rounded-t-8 border border-b-0 border-outline-gray-2 bg-surface-gray-1 px-2 py-1.5 text-sm; }
+.lead-dock {
+  height: clamp(530px, calc(100dvh - 215px), 1060px);
+  border: 1px solid #dce4e3;
+  border-radius: 0 0 8px 8px;
+  overflow: hidden;
+  --dv-group-view-background-color: #fff;
+  --dv-tabs-and-actions-container-background-color: #edf2f1;
+  --dv-activegroup-visiblepanel-tab-background-color: #fff;
+  --dv-inactivegroup-visiblepanel-tab-background-color: #fff;
+  --dv-activegroup-visiblepanel-tab-color: #0e514f;
+  --dv-separator-border: #dce4e3;
+  --dv-active-sash-color: #16847b;
+  --dv-tabs-and-actions-container-height: 37px;
+}
+.lead-dock .dv-tab { font-size: 13px; }
+.dock-body { @apply min-w-0 overflow-auto p-3; min-height: 0; }
+.dock-composer { @apply grid min-w-0 gap-2 border-t border-outline-gray-2 bg-surface-base p-3; max-height: 65%; overflow: auto; }
+.dock-empty { @apply rounded-8 bg-surface-gray-1 px-4 py-5 text-sm text-ink-gray-6; }
+.dock-details { @apply grid gap-2 border-b border-outline-gray-2 pb-3 text-sm; }
+.dock-details dt { @apply mb-0.5 text-ink-gray-6; }
+.dock-details dd { overflow-wrap: anywhere; }
+.dock-row { @apply flex min-w-0 items-center justify-between gap-2 border-b border-outline-gray-1 py-2 last:border-b-0; }
+.dock-mobile-tabs { @apply flex gap-1 overflow-x-auto border-b border-outline-gray-2 pb-1; }
+.dock-mobile-tabs button { @apply shrink-0 rounded-8 px-3 py-2 text-sm; }
+.dock-mobile-tabs button[aria-pressed="true"] { @apply bg-teal-50 font-medium text-teal-900; }
+.dock-mobile-content { min-height: 490px; height: calc(100dvh - 250px); }
 @media (max-width: 1023px) { .workspace-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 767px) {
   .workspace-layout { grid-template-columns: minmax(0, 1fr); }
