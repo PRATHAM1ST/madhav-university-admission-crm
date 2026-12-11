@@ -2,7 +2,7 @@ import frappe
 from frappe.utils import get_datetime, now_datetime
 from university_communications.api import lock
 from university_communications.domain import VOICE_TERMINAL, fingerprint, project_status
-from university_communications.exotel import normalize_receipt, receipt_fixture
+from university_communications.providers import get_provider
 
 
 def apply_receipt(name, status, event_key):
@@ -50,9 +50,11 @@ def apply_receipt(name, status, event_key):
 def emit_dummy_receipt(name):
     lock("UC Outbox", name)
     doc = frappe.get_doc("UC Outbox", name)
-    if doc.state not in {"Accepted", "Ringing"}:
+    if doc.state not in {"Accepted", "Ringing", "Sent"}:
         return
     if doc.channel != "Voice":
+        if doc.channel == "WhatsApp" and doc.state == "Accepted":
+            apply_dummy_status(doc, "Sent")
         apply_dummy_status(doc, "Delivered")
         return
     apply_dummy_status(doc, "Ringing")
@@ -61,5 +63,10 @@ def emit_dummy_receipt(name):
 
 
 def apply_dummy_status(doc, status):
-    payload = receipt_fixture(doc.channel, doc.provider_object_id, doc.name, status)
-    return apply_receipt(doc.name, normalize_receipt(doc.channel, payload), f"dummy:{doc.name}:{status}")
+    account = frappe.get_doc("UC Provider Account", doc.provider_account)
+    provider = get_provider(account, frappe.conf.get("uc_mock_endpoints"))
+    recipient = frappe.db.get_value("UC Endpoint", doc.endpoint, "phone_e164")
+    payload, token = provider.receipt(doc.provider_object_id, doc.name, status, recipient=recipient,
+                                      timestamp=int(now_datetime().timestamp()))
+    state = provider.verify_receipt(payload, token, doc.provider_object_id, doc.name)
+    return apply_receipt(doc.name, state, f"dummy:{doc.name}:{status}")

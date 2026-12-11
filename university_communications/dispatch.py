@@ -7,7 +7,7 @@ from university_communications.api import lock
 from university_communications.exotel import request_for
 from university_communications.knowledge import share_version, shareable_resource
 from university_communications.policy import eligibility, template_fingerprint
-from university_communications.providers import get_provider
+from university_communications.providers import get_provider, meta_request
 
 
 def dispatch_intent(name):
@@ -31,18 +31,27 @@ def dispatch_intent(name):
     if error:
         frappe.db.set_value("UC Outbox", name, {"state": "Suppressed", "reason": error})
         return "Suppressed"
+    account = frappe.get_doc("UC Provider Account", doc.provider_account)
+    try:
+        provider = get_provider(account, frappe.conf.get("uc_mock_endpoints"))
+    except (TypeError, ValueError):
+        frappe.db.set_value("UC Outbox", name, {"state": "Suppressed", "reason": "Invalid simulation endpoint configuration."})
+        return "Suppressed"
     attempt_number = (doc.attempt_count or 0) + 1
     attempt = frappe.get_doc({"doctype": "UC Dispatch Attempt", "attempt_key": f"{name}:{attempt_number}", "lead": doc.lead, "outbox": name, "provider_account": doc.provider_account, "attempt_number": attempt_number, "started_at": now_datetime(), "request_fingerprint": doc.payload_hash, "outcome": "Dispatching"}).insert(ignore_permissions=True)
     frappe.db.set_value("UC Outbox", name, {"state": "Dispatching", "attempt_count": attempt_number, "lease_until": now_datetime() + timedelta(minutes=2)})
     # The intent and attempt must survive a crash during provider submission.
     frappe.db.commit()
-    account = frappe.get_doc("UC Provider Account", doc.provider_account)
     ep = frappe.get_doc("UC Endpoint", doc.endpoint)
+    agent = "+910000000001"
+    if doc.channel == "Voice":
+        agent = frappe.db.get_value("CRM Telephony Agent", {"user": doc.requested_by}, "mobile_no") or agent
     try:
         variables = json.loads(doc.variables_json) if isinstance(doc.variables_json, str) else doc.variables_json
-        request = request_for(doc.channel, name, ep.phone_e164, doc.content,
-                              template=tpl.as_dict() if tpl else None, variables=variables)
-        result = get_provider(account).dispatch(request, doc.scenario)
+        options = {"template": tpl.as_dict() if tpl else None, "variables": variables}
+        request = (meta_request(name, ep.phone_e164, doc.content, reply_to=(variables or {}).get("reply_to"), **options)
+                   if doc.channel == "WhatsApp" else request_for(doc.channel, name, ep.phone_e164, doc.content, agent=agent, **options))
+        result = provider.dispatch(request, doc.scenario)
         state, provider_id, reason = result.state, result.provider_object_id, result.reason
     except Exception:
         state, provider_id, reason = "Unknown", None, "Dispatch interrupted. Reconcile this request before any new attempt."
@@ -54,8 +63,8 @@ def dispatch_intent(name):
         status = "Failed" if state == "Failed" else "Initiated"
         call = frappe.get_doc({
             "doctype": "CRM Call Log", "id": provider_id or "dummy-" + name,
-            "from": "+910000000000", "to": ep.phone_e164, "type": "Outgoing",
-            "status": status, "telephony_medium": "Manual", "medium": "Admissions Connect dummy",
+            "from": agent, "to": ep.phone_e164, "type": "Outgoing",
+            "status": status, "telephony_medium": "Exotel", "medium": "Admissions Connect dummy",
             "caller": doc.requested_by, "reference_doctype": "CRM Lead", "reference_docname": doc.lead,
             "start_time": now_datetime(), "end_time": now_datetime() if status == "Failed" else None,
         }).insert(ignore_permissions=True)
@@ -82,5 +91,5 @@ def sweep():
     for name in frappe.get_all("UC Outbox", filters={"state": "Queued"}, pluck="name", limit=200):
         frappe.enqueue("university_communications.dispatch.dispatch_intent", name=name, queue="short", enqueue_after_commit=True)
     # A lost simulation receipt can be recreated deterministically without resending.
-    for name in frappe.get_all("UC Outbox", filters={"state": ["in", ["Accepted", "Ringing"]]}, pluck="name", limit=200):
+    for name in frappe.get_all("UC Outbox", filters={"state": ["in", ["Accepted", "Ringing", "Sent"]]}, pluck="name", limit=200):
         frappe.enqueue("university_communications.events.emit_dummy_receipt", name=name, queue="short", enqueue_after_commit=True)

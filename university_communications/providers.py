@@ -1,7 +1,28 @@
-"""Local transport for Exotel-shaped commands."""
+"""Provider contracts and network-free HTTP fixtures for the demo."""
 from dataclasses import dataclass
-from typing import Protocol
-from university_communications.exotel import Request
+import hashlib
+import hmac
+import json
+import re
+from string import Formatter
+from urllib.parse import urlsplit
+
+from university_communications.exotel import Request, normalize_receipt, receipt_fixture
+
+PHONE_ID = "100000000000001"
+META_VERSION = "v23.0"
+META_PATH = f"/{META_VERSION}/{PHONE_ID}/messages"
+EXOTEL_SID = "fictional-university"
+ORIGINS = {
+    "WhatsApp": "https://meta.admissions.invalid",
+    "Voice": "https://voice.admissions.invalid",
+    "SMS": "https://sms.admissions.invalid",
+}
+EXOTEL_PATHS = {"Voice": "/v1/Accounts/{account_sid}/Calls/connect", "SMS": "/v1/Accounts/{account_sid}/Sms/send"}
+META_TOKEN = "fictional-meta-bearer"
+META_APP_SECRET = b"fictional-admissions-meta-fixture"
+EXOTEL_AUTH = "Basic ZmljdGlvbmFsLWtleTpmaWN0aW9uYWwtdG9rZW4="
+EXOTEL_CALLBACK_TOKEN = "fictional-exotel-callback"
 
 
 @dataclass(frozen=True)
@@ -11,21 +32,145 @@ class DispatchResult:
     reason: str = ""
 
 
-class Provider(Protocol):
-    def dispatch(self, request: Request, scenario: str) -> DispatchResult: ...
+def meta_request(correlation, recipient, content, *, template=None, variables=None, reply_to=None):
+    fields = {
+        "messaging_product": "whatsapp", "recipient_type": "individual", "to": recipient.lstrip("+"),
+        "biz_opaque_callback_data": correlation,
+    }
+    if template:
+        parameters = [
+            {"type": "text", "text": (variables or {})[name]}
+            for _, name, _, _ in Formatter().parse(template["body"]) if name is not None
+        ]
+        details = {
+            "name": template["template_revision_key"].replace("-", "_"),
+            "language": {"code": template.get("language") or "en"},
+        }
+        if parameters:
+            details["components"] = [{"type": "body", "parameters": parameters}]
+        fields.update(type="template", template=details)
+    else:
+        fields.update(type="text", text={"body": content})
+        if reply_to:
+            fields["context"] = {"message_id": reply_to}
+    return Request(META_PATH, "json", fields, correlation)
+
+
+def meta_signature(body):
+    return "sha256=" + hmac.new(META_APP_SECRET, body, hashlib.sha256).hexdigest()
+
+
+def meta_envelope(**data):
+    return {"object": "whatsapp_business_account", "entry": [{
+        "id": "100000000000002", "changes": [{"field": "messages", "value": {
+            "messaging_product": "whatsapp", "metadata": {"phone_number_id": PHONE_ID}, **data,
+        }}],
+    }]}
+
+
+def read_meta_event(body, signature):
+    if not hmac.compare_digest(meta_signature(body), signature):
+        raise ValueError("Invalid Meta fixture signature.")
+    event = json.loads(body)
+    entry, = event["entry"]
+    change, = entry["changes"]
+    value = change["value"]
+    if (event["object"] != "whatsapp_business_account" or change["field"] != "messages"
+            or value["metadata"]["phone_number_id"] != PHONE_ID):
+        raise ValueError("Invalid Meta fixture sender.")
+    return value
 
 
 class DummyProvider:
-    """Deterministic, network-free simulator; acceptance is separate from delivery."""
+    def __init__(self, channel, origin):
+        self.channel = channel
+        self.origin = origin
+        self.path = META_PATH if channel == "WhatsApp" else EXOTEL_PATHS[channel].format(account_sid=EXOTEL_SID)
+        self.authorization = f"Bearer {META_TOKEN}" if channel == "WhatsApp" else EXOTEL_AUTH
+
     def dispatch(self, request, scenario):
+        url = self.origin + request.path.replace("{account_sid}", EXOTEL_SID)
+        try:
+            status, body = self.exchange("POST", url, self.authorization, request.encoding, request.fields, scenario)
+        except TimeoutError:
+            return DispatchResult("Unknown", None, "Submission timed out. Reconcile before sending again.")
+        if status not in (200, 201):
+            reason = "Simulated provider rate limit. No submission was accepted." if status == 429 else "Simulated provider rejection. No submission was accepted."
+            return DispatchResult("Failed", None, reason)
+        provider_id = (body["messages"][0]["id"] if self.channel == "WhatsApp"
+                       else body["Call" if self.channel == "Voice" else "SMSMessage"]["Sid"])
+        return DispatchResult("Accepted", provider_id)
+
+    def exchange(self, method, url, authorization, encoding, fields, scenario):
+        """A closed in-process router. It never opens a socket."""
+        error = {"error": {"message": "Invalid request", "code": 100}} if self.channel == "WhatsApp" else {
+            "RestException": {"Status": 400, "Message": "Invalid request"},
+        }
+        if not hmac.compare_digest(authorization, self.authorization):
+            return 401, error
+        if url != self.origin + self.path:
+            return 404, error
+        if method != "POST":
+            return 405, error
+        if not self.valid_fields(encoding, fields):
+            return 400, error
         if scenario == "Rejected":
-            return DispatchResult("Failed", None, "Simulated provider rejection. Nothing was sent.")
+            return 400, error
+        if scenario == "Rate Limited":
+            return 429, error
         if scenario == "Timeout":
-            return DispatchResult("Unknown", None, "Simulated timeout after submission. Await reconciliation; do not resend.")
-        return DispatchResult("Accepted", "dummy-" + request.correlation)
+            raise TimeoutError
+        correlation = fields.get("biz_opaque_callback_data") or fields["CustomField"]
+        sid = hashlib.sha256(f"{self.channel}:{correlation}".encode()).hexdigest()[:32]
+        if self.channel == "WhatsApp":
+            return 200, {"messaging_product": "whatsapp", "contacts": [{"input": fields["to"], "wa_id": fields["to"]}],
+                         "messages": [{"id": "wamid." + sid}]}
+        key = "Call" if self.channel == "Voice" else "SMSMessage"
+        return 200, {key: {"Sid": sid, "Status": "queued", "From": fields["From"], "To": fields["To"]}}
+
+    def valid_fields(self, encoding, fields):
+        if self.channel == "WhatsApp":
+            kind = fields.get("type")
+            content = fields.get(kind, {})
+            return (encoding == "json" and fields.get("messaging_product") == "whatsapp"
+                    and bool(re.fullmatch(r"[1-9]\d{7,14}", fields.get("to", "")))
+                    and bool(fields.get("biz_opaque_callback_data"))
+                    and ((kind == "text" and bool(content.get("body")))
+                         or (kind == "template" and bool(content.get("name"))
+                             and bool(content.get("language", {}).get("code")))))
+        required = ("From", "To", "CustomField", "StatusCallback")
+        required += ("CallerId",) if self.channel == "Voice" else ("Body", "DltEntityId", "DltTemplateId")
+        return encoding == "form" and all(fields.get(key) for key in required)
+
+    def receipt(self, provider_id, correlation, state, *, recipient="", timestamp="0"):
+        if self.channel == "WhatsApp":
+            body = json.dumps(meta_envelope(statuses=[{
+                "id": provider_id, "status": state.lower(), "timestamp": str(timestamp),
+                "recipient_id": recipient.lstrip("+"), "biz_opaque_callback_data": correlation,
+            }])).encode()
+            return body, meta_signature(body)
+        return receipt_fixture(self.channel, provider_id, correlation, state), EXOTEL_CALLBACK_TOKEN
+
+    def verify_receipt(self, payload, token, provider_id, correlation):
+        if self.channel == "WhatsApp":
+            status, = read_meta_event(payload, token)["statuses"]
+            if status["id"] != provider_id or status["biz_opaque_callback_data"] != correlation:
+                raise ValueError("Meta receipt does not match the intent.")
+            return {"sent": "Sent", "delivered": "Delivered", "read": "Read", "failed": "Failed"}[status["status"]]
+        if not hmac.compare_digest(token, EXOTEL_CALLBACK_TOKEN):
+            raise ValueError("Invalid Exotel callback token.")
+        key = "CallSid" if self.channel == "Voice" else "SmsSid"
+        if payload.get(key) != provider_id or payload.get("CustomField") != correlation:
+            raise ValueError("Exotel receipt does not match the intent.")
+        return normalize_receipt(self.channel, payload)
 
 
-def get_provider(account):
+def get_provider(account, endpoints=None):
     if account.provider != "Dummy":
-        raise ValueError("Live providers are not implemented. Only Dummy is allowed.")
-    return DummyProvider()
+        raise ValueError("Only the network-free providers are supported.")
+    origin = (endpoints or {}).get(account.channel, ORIGINS[account.channel])
+    parts = urlsplit(origin)
+    if (parts.scheme != "https" or not parts.hostname or not parts.hostname.endswith(".invalid")
+            or origin != f"https://{parts.hostname}"):
+        raise ValueError("Provider endpoints must use a reserved HTTPS .invalid origin.")
+    return DummyProvider(account.channel, origin)

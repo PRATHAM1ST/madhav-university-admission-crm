@@ -10,7 +10,17 @@ after_install = "university_communications.install.after_install"
 after_migrate = "university_communications.install.after_migrate"
 website_route_rules = [{"from_route": "/admissions/<path:app_path>", "to_route": "admissions"}]
 scheduler_events = {"cron": {"* * * * *": ["university_communications.dispatch.sweep"]}}
+override_whitelisted_methods = {
+    path: "university_communications.native.blocked_transport" for path in (
+        "crm.integrations.exotel.handler.make_a_call",
+        "crm.integrations.exotel.handler.handle_request",
+        "crm.api.whatsapp.create_whatsapp_message",
+        "crm.api.whatsapp.send_whatsapp_template",
+        "crm.api.whatsapp.react_on_whatsapp_message",
+    )
+}
 doc_events = {
+    "CRM Exotel Settings": {"before_validate": "university_communications.native.validate_exotel_settings"},
     "CRM Lead": {
         "validate": "university_communications.permissions.validate_lead",
         "on_update": "university_communications.performance.track_lead",
