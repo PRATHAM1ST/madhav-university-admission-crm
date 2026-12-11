@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { Badge, Button, Select } from 'frappe-ui'
 import { call, tone } from './api'
 
@@ -17,6 +17,8 @@ async function load() {
   finally { busy.value = false }
 }
 
+onMounted(load)
+
 async function review(decision) {
   busy.value = true
   status.value = ''
@@ -31,9 +33,7 @@ async function review(decision) {
 </script>
 
 <template>
-  <details class="border-t border-outline-gray-1 pt-2" @toggle="$event.currentTarget.open && load()">
-    <summary class="cursor-pointer text-sm font-medium">Template review</summary>
-    <div class="mt-2 grid gap-2">
+    <div class="grid gap-3">
       <a class="text-sm text-teal-800 underline" href="/app/uc-template">Create and edit templates in Frappe</a>
       <Select v-model="current" aria-label="Template to review" :options="[{ label: 'Choose a revision', value: '' }, ...rows.map(row => ({ label: row.title, value: row.name }))]" />
       <div v-if="record" class="grid gap-1 rounded-8 bg-surface-gray-1 p-2">
@@ -53,5 +53,4 @@ async function review(decision) {
       </div>
       <p v-if="status" role="status" class="text-sm">{{ status }}</p>
     </div>
-  </details>
 </template>

@@ -61,7 +61,7 @@ onUnmounted(() => {
 function addPanel(id, referencePanel, direction) {
   return view.value.addPanel({
     id, title: panelTitles[id], component: 'LeadPanel', renderer: 'onlyWhenVisible',
-    minimumWidth: 235, minimumHeight: 155,
+    minimumWidth: 235, minimumHeight: id === 'whatsapp' ? 255 : 155,
     ...(referencePanel ? { position: { referencePanel, direction } } : {}),
   })
 }
@@ -93,7 +93,7 @@ async function onReady({ api }) {
       api.fromJSON({
         ...layout,
         panels: Object.fromEntries(Object.entries(layout.panels).map(([id, panel]) => [
-          id, { ...panel, renderer: 'onlyWhenVisible' },
+          id, { ...panel, renderer: 'onlyWhenVisible', ...(id === 'whatsapp' && { minimumHeight: 255 }) },
         ])),
       })
     } else arrange('default')

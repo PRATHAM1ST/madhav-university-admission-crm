@@ -1,6 +1,6 @@
 <script setup>
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { Badge, Button, Icon, Select, Textarea, TextInput } from 'frappe-ui'
+import { Badge, Button, Dialog, Icon, Select } from 'frappe-ui'
 import { call, date } from './api'
 import { leadDraft, workspaceContext } from './leadWorkspace'
 import WhatsAppTemplates from './WhatsAppTemplates.vue'
@@ -13,24 +13,40 @@ const endpoint = computed(() => detail.value.endpoints.find(row => row.channel =
 const draft = computed(() => leadDraft(lead.value.name, 'WhatsApp'))
 const templates = computed(() => boot.value.templates.filter(row => row.channel === 'WhatsApp'))
 const template = computed(() => templates.value.find(row => row.name === draft.value.template))
-const fields = computed(() => [...new Set((template.value?.body || '').match(/\{\w+\}/g) || [])])
-const body = computed(() => template.value ? template.value.body
-  .replaceAll('{first_name}', lead.value.first_name || '')
-  .replaceAll('{programme}', lead.value.uc_programme || '') : draft.value.reply)
+const consentState = computed(() => endpoint.value?.consent_state || 'Pending verification')
+const consentTheme = computed(() => {
+  if (consentState.value === 'Granted') return 'green'
+  return ['Revoked', 'Suppressed'].includes(consentState.value) ? 'red' : 'amber'
+})
 const canSend = computed(() => !!endpoint.value && !endpoint.value.blocked_reason
-  && (!!body.value.trim() || (!!draft.value.attachment && !template.value))
-  && (!!template.value || endpoint.value.reply_window_open))
+  && (draft.value.template ? !!template.value : endpoint.value.reply_window_open
+    && (!!draft.value.reply.trim() || !!draft.value.attachment)))
 const canReply = computed(() => endpoint.value?.reply_window_open && !endpoint.value.blocked_reason)
 const query = ref('')
+const searchOpen = ref(false)
+const searchInput = ref(null)
+const replyInput = ref(null)
 const scroll = ref(null)
 const items = ref([])
 const before = ref(null)
 const unread = ref(0)
 const loading = ref(false)
 const problem = ref('')
-const reactingTo = ref('')
 const uploading = ref(false)
 const fileInput = ref(null)
+const dialog = ref('')
+const templateChoice = ref('')
+const activeMessage = ref(null)
+const dialogTitles = {
+  consent: 'WhatsApp contact consent', template: 'Approved WhatsApp templates', options: 'Message tools',
+  review: 'Review WhatsApp templates', message: 'Message actions', reaction: 'React to message',
+}
+const preview = computed(() => templates.value.find(row => row.name === templateChoice.value))
+const previewText = computed(() => preview.value?.body
+  .replaceAll('{first_name}', lead.value.first_name || '')
+  .replaceAll('{programme}', lead.value.uc_programme || ''))
+const canRespondToMessage = computed(() => canReply.value && !activeMessage.value?.reaction
+  && activeMessage.value?.provider_id?.startsWith('wamid.'))
 let latestRequest = 0
 let searchTimer
 const delivery = {
@@ -120,11 +136,49 @@ async function markRead() {
 function quote(item) {
   draft.value.replyTo = { key: item.item_key, content: item.content }
   draft.value.template = ''
+  dialog.value = ''
+  nextTick(() => replyInput.value?.focus())
 }
 
 function react(item, emoji) {
   send({ channel: 'WhatsApp', operation: 'Reply', reply_to: item.item_key, reaction: emoji,
-    expected_endpoint: endpoint.value.name }, () => { reactingTo.value = '' })
+    expected_endpoint: endpoint.value.name }, () => { dialog.value = '' })
+}
+
+async function toggleSearch() {
+  searchOpen.value = !searchOpen.value
+  if (searchOpen.value) {
+    await nextTick()
+    searchInput.value?.focus()
+  } else query.value = ''
+}
+
+function openTemplates() {
+  templateChoice.value = draft.value.template
+  dialog.value = 'template'
+}
+
+function useTemplate() {
+  if (!preview.value) return
+  draft.value.template = preview.value.name
+  dialog.value = ''
+}
+
+function openMessage(item) {
+  activeMessage.value = item
+  dialog.value = 'message'
+}
+
+function addQuickReply(reply) {
+  const message = draft.value.reply
+  draft.value.reply = (message + (message ? ' ' : '') + reply).slice(0, 2000)
+  dialog.value = ''
+  nextTick(() => replyInput.value?.focus())
+}
+
+function runAction(name, target) {
+  dialog.value = ''
+  action(name, target)
 }
 
 async function attach(event) {
@@ -174,17 +228,28 @@ function submit() {
 <template>
   <section class="wa-panel" aria-label="WhatsApp conversation">
     <header class="wa-header">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="font-semibold">WhatsApp conversation</div>
-        <Badge :label="endpoint?.reply_window_open ? 'Reply window open' : 'Template required'" :theme="endpoint?.reply_window_open ? 'green' : 'amber'" />
+      <div class="wa-header-main">
+        <div class="min-w-0">
+          <h3 class="text-base font-semibold">WhatsApp conversation</h3>
+          <p class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-gray-6">
+            <span v-if="endpoint?.phone_e164">{{ endpoint.phone_e164 }}</span>
+            <span :class="{ 'text-teal-800': endpoint?.reply_window_open }">{{ endpoint?.reply_window_open ? `Replies open until ${date(endpoint.reply_window_ends, true)}` : 'Approved templates only' }}</span>
+          </p>
+        </div>
+        <div class="wa-header-actions">
+          <Button v-if="unread && !query && lastIncoming" variant="ghost" size="sm" @click="markRead">Mark {{ unread }} read</Button>
+          <Button variant="ghost" size="sm" icon="lucide-search" aria-label="Search messages" title="Search messages" :aria-expanded="searchOpen" @click="toggleSearch" />
+          <button type="button" class="wa-consent-trigger" :aria-label="`Contact consent · ${consentState}`" @click="dialog = 'consent'">
+            <Icon name="lucide-shield-check" class="size-3.5" /><span>Consent</span><Badge :label="consentState" :theme="consentTheme" />
+          </button>
+        </div>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <TextInput v-model="query" class="min-w-32 flex-1" icon-left="lucide-search" aria-label="Search WhatsApp history" placeholder="Search messages" />
-        <Button v-if="unread && !query && lastIncoming" variant="outline" size="sm" @click="markRead">Mark {{ unread }} read</Button>
-        <span v-if="endpoint?.reply_window_open" class="text-xs text-ink-gray-6">Closes {{ date(endpoint.reply_window_ends, true) }}</span>
+      <div v-if="searchOpen" class="wa-search">
+        <input ref="searchInput" v-model="query" type="search" aria-label="Search WhatsApp history" placeholder="Search messages" @keydown.esc.stop="toggleSearch" />
+        <Button variant="ghost" size="sm" icon="lucide-x" aria-label="Close search" @click="toggleSearch" />
       </div>
-      <p v-if="problem" role="alert" class="text-sm text-red-800">{{ problem }}</p>
-      <ChannelConsent channel="WhatsApp" :endpoint="endpoint" />
+      <p v-if="endpoint?.blocked_reason" class="wa-notice" role="status">{{ endpoint.blocked_reason }}</p>
+      <p v-if="problem" role="alert" class="wa-notice">{{ problem }}</p>
     </header>
     <div ref="scroll" class="wa-conversation" aria-label="Message history" @scroll.passive="rememberScroll">
       <Button v-if="before" class="mx-auto" variant="outline" :loading="loading" @click="load(true)">Load older</Button>
@@ -204,39 +269,79 @@ function submit() {
               <Icon :name="'lucide-' + delivery[item.state][1]" class="size-3.5" />
               <span class="sr-only">{{ delivery[item.state][0] }}</span>
             </span>
-            <Button v-if="item.provider_id?.startsWith('wamid.') && !item.reaction && canReply" icon="lucide-reply" size="sm" variant="ghost" aria-label="Quote message" @click="quote(item)" />
-            <Button v-if="item.provider_id?.startsWith('wamid.') && !item.reaction && canReply" icon="lucide-smile-plus" size="sm" variant="ghost" aria-label="React to message" @click="reactingTo = reactingTo === item.item_key ? '' : item.item_key" />
-            <Button icon="lucide-copy" size="sm" variant="ghost" aria-label="Copy message" @click="copy(item.content)" />
-          </div>
-          <div v-if="reactingTo === item.item_key" class="flex flex-wrap gap-1">
-            <Button v-for="emoji in ['👍', '❤️', '😊', '🙏']" :key="emoji" :disabled="sending" size="sm" variant="outline" @click="react(item, emoji)">{{ emoji }}</Button>
+            <Button type="button" icon="lucide-ellipsis" size="sm" variant="ghost" aria-label="Message actions" title="Message actions" @click="openMessage(item)" />
           </div>
           <p v-if="['Unknown', 'Failed', 'Suppressed'].includes(item.state)" class="text-xs text-ink-gray-7">{{ item.reason }}</p>
-          <Button v-if="item.state === 'Unknown'" size="sm" variant="ghost" @click="action('receipt', { ...item, channel: 'WhatsApp' })">Resolve simulation</Button>
-          <Button v-if="item.state === 'Queued'" size="sm" variant="ghost" @click="action('cancel', item)">Cancel request</Button>
-          <Button v-if="item.state === 'Delivered'" size="sm" variant="ghost" @click="action('read_receipt', item)">Simulate read</Button>
         </article>
       </template>
     </div>
-    <form class="dock-composer" @submit.prevent="submit">
-      <p v-if="draft.replyTo && !template" class="flex items-center justify-between gap-2 rounded-8 border-l-2 border-teal-600 bg-teal-50 p-2 text-sm"><span class="truncate">{{ draft.replyTo.content }}</span><Button type="button" icon="lucide-x" variant="ghost" aria-label="Remove quoted message" @click="draft.replyTo = null" /></p>
-      <Select v-model="draft.template" aria-label="WhatsApp template" :options="[{ label: 'Choose approved template', value: '' }, ...templates.map(row => ({ label: row.title, value: row.name }))]" />
-      <small v-if="template && fields.length" class="text-ink-gray-6">Variables filled from the applicant record{{ fields.includes('{first_name}') ? ' · First name' : '' }}{{ fields.includes('{programme}') ? ' · Programme' : '' }}</small>
-      <strong v-if="template?.header_text">{{ template.header_text }}</strong>
-      <Textarea v-if="template || (endpoint?.reply_window_open && draft.attachment?.kind !== 'audio')" :model-value="body" :readonly="!!template || !!endpoint?.blocked_reason" :rows="2" :maxlength="draft.attachment && !template ? 1024 : 2000" :aria-label="template ? 'Template preview' : 'WhatsApp reply'" :placeholder="draft.attachment ? 'Add an optional caption' : 'Write a reply'" @update:model-value="draft.reply = $event" />
-      <small v-if="template?.footer_text">{{ template.footer_text }}</small>
-      <small v-if="template?.quick_reply_buttons" class="text-ink-gray-6">Quick replies · {{ template.quick_reply_buttons.split('\n').join(' · ') }}</small>
-      <div v-if="!template && endpoint?.reply_window_open && !endpoint.blocked_reason" class="flex flex-wrap gap-1">
+    <form class="wa-composer" @submit.prevent="submit">
+      <div v-if="draft.template" class="wa-draft-context">
+        <Icon name="lucide-file-text" class="size-4 shrink-0 text-teal-800" />
+        <span class="min-w-0 flex-1 truncate text-sm">{{ template?.title || 'Template unavailable' }}</span>
+        <Button type="button" size="sm" variant="ghost" @click="openTemplates">Preview</Button>
+        <Button type="button" size="sm" variant="ghost" icon="lucide-x" aria-label="Remove template" @click="draft.template = ''" />
+      </div>
+      <div v-else class="wa-reply-content">
+        <div v-if="draft.replyTo" class="wa-draft-context">
+          <Icon name="lucide-reply" class="size-4 shrink-0 text-teal-800" />
+          <span class="min-w-0 flex-1 truncate text-sm">{{ draft.replyTo.content }}</span>
+          <Button type="button" size="sm" variant="ghost" icon="lucide-x" aria-label="Remove quoted message" @click="draft.replyTo = null" />
+        </div>
+        <div v-if="draft.attachment" class="wa-draft-context">
+          <Icon name="lucide-paperclip" class="size-4 shrink-0 text-teal-800" />
+          <span class="min-w-0 flex-1 truncate text-sm">{{ draft.attachment.filename }}</span>
+          <Button type="button" size="sm" variant="ghost" icon="lucide-x" :aria-label="`Remove ${draft.attachment.filename}`" @click="draft.attachment = null" />
+        </div>
+        <textarea v-if="canReply && draft.attachment?.kind !== 'audio'" ref="replyInput" v-model="draft.reply" class="wa-reply" rows="2" :maxlength="draft.attachment ? 1024 : 2000" aria-label="WhatsApp reply" :placeholder="draft.attachment ? 'Add a caption…' : 'Write a reply…'" />
+        <p v-else-if="!endpoint?.reply_window_open && !endpoint?.blocked_reason" class="text-sm text-ink-gray-6">Choose an approved template to message this applicant.</p>
+      </div>
+      <div class="wa-compose-toolbar">
         <input ref="fileInput" type="file" class="hidden" accept="image/jpeg,image/png,application/pdf,video/mp4,audio/mp4,audio/mpeg,.m4a" @change="attach" />
-        <Button v-if="!draft.attachment" type="button" size="sm" variant="outline" icon-left="lucide-paperclip" :loading="uploading" @click="fileInput.click()">Attach file</Button>
-        <Button v-else type="button" size="sm" variant="outline" icon-left="lucide-x" @click="draft.attachment = null">Remove {{ draft.attachment.filename }}</Button>
-        <Button v-for="reply in draft.attachment ? [] : quickReplies" :key="reply" size="sm" variant="outline" type="button" @click="draft.reply = (draft.reply + (draft.reply ? ' ' : '') + reply).slice(0, 2000)">{{ reply }}</Button>
+        <Button v-if="canReply && !draft.template && !draft.attachment" type="button" size="sm" variant="ghost" icon="lucide-paperclip" aria-label="Attach file" title="Attach file" :loading="uploading" @click="fileInput?.click()" />
+        <Button v-if="!draft.template" type="button" size="sm" variant="ghost" icon-left="lucide-file-text" @click="openTemplates">Templates</Button>
+        <Button v-if="canReply || endpoint?.mapping_status === 'Verified' || boot.is_manager" type="button" size="sm" variant="ghost" icon="lucide-ellipsis" aria-label="Message tools" title="Message tools" @click="dialog = 'options'" />
+        <Button class="ml-auto" variant="solid" icon-left="lucide-send" type="submit" aria-label="Queue WhatsApp" :loading="sending" :disabled="!canSend">
+          <span class="wa-send-long">Queue WhatsApp</span><span class="wa-send-short">Queue</span>
+        </Button>
       </div>
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <Button v-if="endpoint?.mapping_status === 'Verified'" variant="ghost" type="button" size="sm" @click="action('incoming')">Simulate applicant reply</Button>
-        <Button variant="solid" icon-left="lucide-send" type="submit" :loading="sending" :disabled="!canSend">Queue WhatsApp</Button>
-      </div>
-      <WhatsAppTemplates v-if="boot.is_manager" @changed="refreshTemplates" />
     </form>
+    <Dialog :open="!!dialog" :title="dialogTitles[dialog]" :size="['template', 'review'].includes(dialog) ? 'lg' : 'md'" @update:open="open => !open && (dialog = '')">
+      <ChannelConsent v-if="dialog === 'consent'" channel="WhatsApp" :endpoint="endpoint" expanded @edit="dialog = ''" />
+      <div v-else-if="dialog === 'template'" class="grid gap-3">
+        <Select v-model="templateChoice" aria-label="WhatsApp template" :options="[{ label: 'Choose an approved template', value: '' }, ...templates.map(row => ({ label: row.title, value: row.name }))]" />
+        <div v-if="preview" class="wa-template-preview" aria-label="Template preview">
+          <strong v-if="preview.header_text">{{ preview.header_text }}</strong>
+          <p class="whitespace-pre-wrap">{{ previewText }}</p>
+          <p v-if="preview.footer_text" class="text-xs text-ink-gray-6">{{ preview.footer_text }}</p>
+          <p v-if="preview.quick_reply_buttons" class="text-xs text-ink-gray-6">{{ preview.quick_reply_buttons.split('\n').join(' · ') }}</p>
+        </div>
+      </div>
+      <div v-else-if="dialog === 'options'" class="wa-action-list">
+        <template v-if="canReply && !draft.template && !draft.attachment">
+          <h4 class="mb-1 text-sm font-medium text-ink-gray-6">Quick replies</h4>
+          <Button v-for="reply in quickReplies" :key="reply" variant="ghost" @click="addQuickReply(reply)">{{ reply }}</Button>
+        </template>
+        <Button v-if="endpoint?.mapping_status === 'Verified'" variant="ghost" @click="runAction('incoming')">Simulate applicant reply</Button>
+        <Button v-if="boot.is_manager" variant="ghost" @click="dialog = 'review'">Review templates</Button>
+      </div>
+      <WhatsAppTemplates v-else-if="dialog === 'review'" @changed="refreshTemplates" />
+      <div v-else-if="dialog === 'message' && activeMessage" class="wa-action-list">
+        <Button v-if="canRespondToMessage" variant="ghost" icon-left="lucide-reply" @click="quote(activeMessage)">Quote message</Button>
+        <Button v-if="canRespondToMessage" variant="ghost" icon-left="lucide-smile-plus" @click="dialog = 'reaction'">React to message</Button>
+        <Button variant="ghost" icon-left="lucide-copy" @click="copy(activeMessage.content); dialog = ''">Copy message</Button>
+        <Button v-if="activeMessage.state === 'Unknown'" variant="ghost" @click="runAction('receipt', { ...activeMessage, channel: 'WhatsApp' })">Resolve simulation</Button>
+        <Button v-if="activeMessage.state === 'Queued'" variant="ghost" @click="runAction('cancel', activeMessage)">Cancel request</Button>
+        <Button v-if="activeMessage.state === 'Delivered'" variant="ghost" @click="runAction('read_receipt', activeMessage)">Simulate read</Button>
+      </div>
+      <div v-else-if="dialog === 'reaction' && canRespondToMessage" class="flex flex-wrap gap-2">
+        <Button v-for="emoji in ['👍', '❤️', '😊', '🙏']" :key="emoji" :disabled="sending" variant="outline" @click="react(activeMessage, emoji)">{{ emoji }}</Button>
+      </div>
+      <template v-if="dialog === 'template'" #actions>
+        <div class="flex justify-end">
+          <Button variant="solid" :disabled="!preview" @click="useTemplate">Use template</Button>
+        </div>
+      </template>
+    </Dialog>
   </section>
 </template>
