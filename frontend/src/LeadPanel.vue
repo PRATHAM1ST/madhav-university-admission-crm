@@ -1,56 +1,18 @@
 <script setup>
-import { computed, inject, onUnmounted, ref } from 'vue'
-import { Button, Icon, Select } from 'frappe-ui'
+import { computed, onUnmounted, ref } from 'vue'
 import SmsPanel from './SmsPanel.vue'
 import CallingPanel from './CallingPanel.vue'
-import ReferencePanel from './ReferencePanel.vue'
 import WhatsAppPanel from './WhatsAppPanel.vue'
-import ActivityPanel from './ActivityPanel.vue'
-import { date, plain } from './api'
-import { workspaceContext } from './leadWorkspace'
 
 const props = defineProps({ params: Object, panel: String })
-const { detail, boot, action, update, refresh } = inject(workspaceContext)
 const id = computed(() => props.panel || props.params?.api.id)
 const visible = ref(props.params?.api.isVisible ?? true)
 const visibility = props.params?.api.onDidVisibilityChange(event => { visible.value = event.isVisible })
 onUnmounted(() => visibility?.dispose())
-const lead = computed(() => detail.value.lead)
 </script>
 
 <template>
   <WhatsAppPanel v-if="id === 'whatsapp'" :visible="visible" />
   <SmsPanel v-else-if="id === 'sms'" :visible="visible" />
   <CallingPanel v-else-if="id === 'calling'" />
-  <ActivityPanel v-else-if="id === 'activity'" :visible="visible" />
-  <section v-else class="dock-body h-full">
-    <template v-if="id === 'applicant'">
-      <div class="grid gap-4">
-        <dl class="dock-details">
-          <div><dt>Phone</dt><dd>{{ lead.mobile_no || '—' }}</dd></div>
-          <div><dt>Email</dt><dd>{{ lead.email || '—' }}</dd></div>
-          <div><dt>City</dt><dd>{{ lead.uc_city || '—' }}</dd></div>
-          <div><dt>Source</dt><dd>{{ lead.uc_source_label || '—' }}</dd></div>
-        </dl>
-        <label class="grid gap-1 text-sm">Admission stage<Select :model-value="lead.uc_stage" :options="boot.stages" @update:model-value="stage => update({ stage })" /></label>
-        <label class="grid gap-1 text-sm">Priority<Select :model-value="lead.uc_priority" :options="['Normal', 'High']" @update:model-value="priority => update({ priority })" /></label>
-        <div class="flex flex-wrap items-center justify-between gap-2"><div><div class="text-sm text-ink-gray-6">Assigned to</div>{{ lead.assigned_name || lead.lead_owner || 'Unassigned' }}</div><Button v-if="boot.is_manager" variant="ghost" @click="action('reassign')">Reassign</Button></div>
-        <a class="flex items-center gap-2 text-sm hover:underline" :href="`/app/crm-lead/${lead.name}`"><Icon name="lucide-external-link" class="size-4" /> Open in Frappe</a>
-      </div>
-    </template>
-    <template v-else-if="id === 'notes'">
-      <Button variant="outline" icon-left="lucide-plus" class="mb-2" @click="action('note')">Add note</Button>
-      <p v-if="!detail.notes.length" class="dock-empty">No notes yet.</p>
-      <article v-for="note in detail.notes" :key="note.name" class="border-b border-outline-gray-1 py-2 last:border-0">
-        <p class="text-sm text-ink-gray-6">{{ note.comment_by }} · {{ date(note.creation, true) }}</p>
-        <p class="mt-1 whitespace-pre-wrap break-words">{{ plain(note.content) }}</p>
-      </article>
-    </template>
-    <template v-else-if="id === 'tasks'">
-      <Button variant="outline" icon-left="lucide-plus" class="mb-2" @click="action('note')">Schedule follow-up</Button>
-      <p v-if="!detail.tasks.length" class="dock-empty">No open follow-ups.</p>
-      <div v-for="task in detail.tasks" :key="task.name" class="dock-row"><div>{{ plain(task.description) }}<p class="mt-1 text-sm text-ink-gray-6">{{ date(task.uc_due_at || task.date, true) }}</p></div><Button variant="ghost" icon="lucide-check" aria-label="Mark follow-up done" @click="action('complete', task)" /></div>
-    </template>
-    <ReferencePanel v-else-if="id === 'reference'" :lead-id="lead.name" compact allow-interest @queued="refresh" @interest="refresh" />
-  </section>
 </template>

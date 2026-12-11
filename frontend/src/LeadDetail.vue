@@ -1,9 +1,12 @@
 <script setup>
 import { computed, onUnmounted, provide, ref, shallowRef, toRef } from 'vue'
-import { Avatar, Badge, Button, Select } from 'frappe-ui'
+import { Avatar, Badge, Button, Icon } from 'frappe-ui'
 import { DockviewVue, themeLight } from 'dockview-vue'
 import 'dockview-vue/dist/styles/dockview.css'
 import LeadPanel from './LeadPanel.vue'
+import LeadSidebar from './LeadSidebar.vue'
+import ActivityPanel from './ActivityPanel.vue'
+import ReferencePanel from './ReferencePanel.vue'
 import { call, tone } from './api'
 import { layouts, panelTitles, workspaceContext } from './leadWorkspace'
 
@@ -14,21 +17,18 @@ const lead = computed(() => props.data.lead)
 provide(workspaceContext, {
   detail: toRef(props, 'data'), boot: toRef(props, 'boot'), sending: toRef(props, 'sending'),
   action: (...args) => emit('action', ...args), update: values => emit('update', values),
-  send: (...args) => emit('send', ...args), refresh: () => emit('refresh', lead.value.name),
+  send: (...args) => emit('send', ...args),
   refreshTemplates: () => emit('templates'),
-  openPanel: id => desktop.value ? showPanel(id) : (mobilePanel.value = id),
+  openPanel: goToSection,
 })
-const presets = [
-  { label: 'Default admissions', value: 'default' }, { label: 'Calling focused', value: 'calling' },
-  { label: 'WhatsApp focused', value: 'whatsapp' }, { label: 'Lead review', value: 'applicant' },
-]
-const desktopQuery = matchMedia('(min-width: 1150px)')
+const desktopQuery = matchMedia('(min-width: 1000px)')
 const desktop = ref(desktopQuery.matches)
 const mobilePanel = ref('whatsapp')
 const view = shallowRef(null)
 const active = ref('')
 const isMaximized = ref(false)
-const openChoice = ref('')
+const canCollapse = ref(false)
+const layoutMenu = ref(null)
 const layoutStatus = ref('')
 const user = props.boot.user
 let savingTimer
@@ -58,11 +58,10 @@ onUnmounted(() => {
   release()
 })
 
-function addPanel(id, referencePanel, direction, size = {}) {
+function addPanel(id, referencePanel, direction) {
   return view.value.addPanel({
     id, title: panelTitles[id], component: 'LeadPanel', renderer: 'onlyWhenVisible',
     minimumWidth: 235, minimumHeight: 155,
-    ...size,
     ...(referencePanel ? { position: { referencePanel, direction } } : {}),
   })
 }
@@ -71,29 +70,12 @@ function arrange(preset) {
   const api = view.value
   if (!api) return
   api.clear()
-  if (preset === 'applicant') {
-    addPanel('applicant')
-    addPanel('activity', 'applicant', 'right')
-    addPanel('notes', 'activity', 'within')
-    addPanel('tasks', 'activity', 'below')
-    addPanel('reference', 'tasks', 'within')
-    addPanel('whatsapp', 'applicant', 'below')
-    addPanel('calling', 'whatsapp', 'within')
-    addPanel('sms', 'whatsapp', 'within')
-  } else {
-    const primary = preset === 'calling' ? 'calling' : 'whatsapp'
-    addPanel(primary)
-    for (const id of ['whatsapp', 'calling', 'sms'].filter(id => id !== primary)) addPanel(id, primary, 'within')
-    addPanel('applicant', primary, 'right', { initialWidth: 295 })
-    addPanel('tasks', 'applicant', 'within')
-    addPanel('reference', 'applicant', 'within')
-    addPanel('activity', primary, 'below', { initialHeight: 205 })
-    addPanel('notes', 'activity', 'within')
-    api.getPanel('activity').api.setActive()
-    api.getPanel('applicant').api.setActive()
-    api.getPanel(primary).api.setActive()
-  }
-  if (preset === 'applicant') api.getPanel('applicant').api.setActive()
+  addPanel('whatsapp')
+  addPanel('calling', 'whatsapp', preset === 'split' ? 'right' : 'within')
+  addPanel('sms', 'calling', 'within')
+  api.getPanel('calling').api.setActive()
+  api.getPanel('whatsapp').api.setActive()
+  closeMenu()
 }
 
 async function onReady({ api }) {
@@ -105,7 +87,8 @@ async function onReady({ api }) {
   }
   if (current !== generation) return
   try {
-    if (saved.value && Object.keys(saved.value.panels).length) {
+    if (saved.value && Object.keys(saved.value.panels).length
+        && Object.keys(saved.value.panels).every(id => Object.hasOwn(panelTitles, id))) {
       const layout = saved.value
       api.fromJSON({
         ...layout,
@@ -120,6 +103,7 @@ async function onReady({ api }) {
   trackActive()
   events = [
     api.onDidLayoutChange(() => {
+      trackActive()
       if (api.hasMaximizedGroup()) return
       const next = api.toJSON()
       if (JSON.stringify(next) === JSON.stringify(saved.value)) return
@@ -149,14 +133,30 @@ function persist() {
 function trackActive() {
   active.value = view.value?.activePanel?.id || ''
   isMaximized.value = !!view.value?.hasMaximizedGroup()
+  canCollapse.value = (view.value?.groups.filter(group => group.api.isVisible).length || 0) > 1
+}
+
+function closeMenu() {
+  if (layoutMenu.value) layoutMenu.value.open = false
 }
 
 function showPanel(id) {
-  if (!id || !view.value) return
+  if (!Object.hasOwn(panelTitles, id) || !view.value) return
   const panel = view.value.getPanel(id) || addPanel(id, active.value || undefined, 'within')
+  if (view.value.hasMaximizedGroup() && !panel.api.isMaximized()) view.value.exitMaximizedGroup()
   panel.group.api.setVisible(true)
   panel.api.setActive()
-  openChoice.value = ''
+  closeMenu()
+}
+
+function goToSection(id) {
+  if (Object.hasOwn(panelTitles, id)) {
+    if (desktop.value) showPanel(id)
+    else mobilePanel.value = id
+    document.getElementById('lead-communications')?.focus()
+  } else {
+    document.getElementById(`lead-${id}`)?.focus()
+  }
 }
 
 function collapse() {
@@ -167,12 +167,14 @@ function collapse() {
   if (api.hasMaximizedGroup()) api.exitMaximizedGroup()
   group.api.setVisible(false)
   next.activePanel?.api.setActive()
+  closeMenu()
 }
 
 function maximize() {
   const api = view.value
   if (api?.hasMaximizedGroup()) api.exitMaximizedGroup()
   else if (api?.activePanel) api.maximizeGroup(api.activePanel)
+  closeMenu()
 }
 </script>
 
@@ -184,26 +186,41 @@ function maximize() {
         <div class="flex flex-wrap items-center gap-2"><h1 class="text-2xl font-semibold">{{ lead.lead_name }}</h1><Badge :theme="tone(lead.uc_stage)" :label="lead.uc_stage" /></div>
         <p class="mt-1 text-sm text-ink-gray-6">{{ lead.uc_programme }} · {{ lead.uc_cycle }}</p>
       </div>
-      <Button variant="outline" icon-left="lucide-plus" @click="emit('action', 'note')">Add note</Button>
     </header>
-    <template v-if="desktop">
-      <div class="dock-toolbar">
-        <label class="flex items-center gap-2"><span>Layout</span><Select aria-label="Layout preset" :model-value="''" :options="[{ label: 'Choose preset', value: '' }, ...presets]" @update:model-value="preset => preset && arrange(preset)" /></label>
-        <Button variant="ghost" icon-left="lucide-rotate-ccw" @click="arrange('default')">Reset</Button>
-        <span v-if="layoutStatus" role="status" class="text-ink-gray-6">{{ layoutStatus }}</span>
-        <div class="ml-auto flex flex-wrap items-center gap-1">
-          <Select v-model="openChoice" aria-label="Open panel" :options="[{ label: 'Open panel', value: '' }, ...Object.entries(panelTitles).map(([value, label]) => ({ label, value }))]" @update:model-value="showPanel" />
-          <Button variant="ghost" icon-left="lucide-panel-top-close" :disabled="!active" @click="collapse">Collapse group</Button>
-          <Button variant="ghost" :icon-left="isMaximized ? 'lucide-minimize-2' : 'lucide-maximize-2'" :disabled="!active" @click="maximize">{{ isMaximized ? 'Restore' : 'Maximize' }}</Button>
+    <div class="lead-page-grid">
+      <section id="lead-communications" class="lead-communications" tabindex="-1" aria-labelledby="lead-communications-title">
+        <div class="lead-section-heading lead-communications-heading">
+          <h2 id="lead-communications-title">Communications</h2>
+          <span v-if="layoutStatus" role="status" class="text-xs text-ink-gray-6">{{ layoutStatus }}</span>
+          <details v-if="desktop" ref="layoutMenu" class="lead-layout-menu" @keydown.esc.stop="closeMenu">
+            <summary><Icon name="lucide-panel-top" class="size-4" /> Layout <Icon name="lucide-chevron-down" class="size-3.5" /></summary>
+            <div class="lead-layout-options">
+              <Button size="sm" variant="ghost" icon-left="lucide-rotate-ccw" @click="arrange('default')">Reset to tabs</Button>
+              <Button size="sm" variant="ghost" icon-left="lucide-columns-2" @click="arrange('split')">Side by side</Button>
+              <Button v-if="canCollapse" size="sm" variant="ghost" icon-left="lucide-panel-top-close" @click="collapse">Collapse group</Button>
+              <Button v-if="active" size="sm" variant="ghost" :icon-left="isMaximized ? 'lucide-minimize-2' : 'lucide-maximize-2'" @click="maximize">{{ isMaximized ? 'Restore group' : 'Maximize group' }}</Button>
+              <div class="my-1 border-t border-outline-gray-2" />
+              <Button v-for="(title, id) in panelTitles" :key="id" size="sm" variant="ghost" @click="showPanel(id)">Open {{ title }}</Button>
+            </div>
+          </details>
         </div>
-      </div>
-      <DockviewVue class="lead-dock" :theme="themeLight" :disable-floating-groups="true" @ready="onReady" />
-    </template>
-    <template v-else>
-      <div class="dock-mobile-tabs" role="group" aria-label="Workspace panels">
-        <button v-for="(title, id) in panelTitles" :key="id" :aria-pressed="mobilePanel === id" @click="mobilePanel = id">{{ title }}</button>
-      </div>
-      <div class="dock-mobile-content"><LeadPanel :panel="mobilePanel" /></div>
-    </template>
+        <DockviewVue v-if="desktop" class="lead-dock" :theme="themeLight" :disable-floating-groups="true" @ready="onReady" />
+        <template v-else>
+          <div class="dock-mobile-tabs" role="group" aria-label="Communication channels">
+            <button v-for="(title, id) in panelTitles" :key="id" :aria-pressed="mobilePanel === id" @click="mobilePanel = id">{{ title }}</button>
+          </div>
+          <div class="dock-mobile-content"><LeadPanel :panel="mobilePanel" /></div>
+        </template>
+      </section>
+      <LeadSidebar />
+      <section id="lead-activity" class="lead-card lead-activity" tabindex="-1" aria-labelledby="lead-activity-title">
+        <div class="lead-section-heading"><h2 id="lead-activity-title">Activity</h2></div>
+        <ActivityPanel />
+      </section>
+      <section class="lead-card lead-reference" aria-labelledby="lead-reference-title">
+        <div class="lead-section-heading"><h2 id="lead-reference-title">Reference library</h2></div>
+        <ReferencePanel :lead-id="lead.name" allow-interest @queued="emit('refresh', lead.name)" @interest="emit('refresh', lead.name)" />
+      </section>
+    </div>
   </div>
 </template>

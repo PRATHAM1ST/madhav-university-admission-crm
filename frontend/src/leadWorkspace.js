@@ -2,8 +2,7 @@ import { reactive } from 'vue'
 
 export const workspaceContext = Symbol('lead workspace')
 export const panelTitles = Object.freeze({
-  applicant: 'Applicant', whatsapp: 'WhatsApp', calling: 'Calling', sms: 'SMS',
-  activity: 'Activity', notes: 'Notes', tasks: 'Follow-ups', reference: 'Reference library',
+  whatsapp: 'WhatsApp', calling: 'Calling', sms: 'SMS',
 })
 export const drafts = reactive(new Map())
 export const callDrafts = reactive(new Map())

@@ -4,7 +4,6 @@ import { Badge, Button, Icon, Select, TextInput } from 'frappe-ui'
 import { call, date, plain } from './api'
 import { workspaceContext } from './leadWorkspace'
 
-const props = defineProps({ visible: { type: Boolean, default: true } })
 const { detail, action, openPanel } = inject(workspaceContext)
 const kinds = {
   WhatsApp: ['message-circle', 'whatsapp'], SMS: ['message-square', 'sms'], Call: ['phone', 'calling'],
@@ -18,6 +17,7 @@ const start = ref('')
 const end = ref('')
 const rows = ref([])
 const cursor = ref(null)
+const visibleLimit = ref(6)
 const busy = ref(false)
 const error = ref('')
 const revision = computed(() => JSON.stringify([
@@ -30,7 +30,6 @@ let request = 0
 let timer
 
 async function load(more = false) {
-  if (!props.visible) return
   const current = ++request
   busy.value = true
   error.value = ''
@@ -47,9 +46,15 @@ async function load(more = false) {
   }
 }
 
-watch([() => props.visible, revision], () => load(), { immediate: true })
+async function showMore() {
+  if (visibleLimit.value >= rows.value.length && cursor.value) await load(true)
+  visibleLimit.value += 6
+}
+
+watch(revision, () => load(), { immediate: true })
 watch([kind, actor, start, end], () => {
   request++
+  visibleLimit.value = 6
   clearTimeout(timer)
   timer = setTimeout(load, 250)
 })
@@ -84,21 +89,25 @@ function linkLabel(row) {
 </script>
 
 <template>
-  <section class="flex h-full min-h-0 flex-col" aria-label="Applicant activity timeline">
-    <div class="grid gap-2 border-b border-outline-gray-2 bg-white p-3">
-      <div class="flex flex-wrap gap-2">
+  <section aria-label="Applicant activity timeline">
+    <div class="lead-activity-filters">
+      <div class="flex min-w-0 flex-wrap gap-2">
         <Select v-model="kind" aria-label="Activity type" :options="[{ label: 'All activity', value: '' }, ...Object.keys(kinds)]" />
-        <TextInput v-model="actor" class="min-w-28 flex-1" aria-label="Activity actor" placeholder="Filter by actor" />
+        <TextInput v-model="actor" class="min-w-24 flex-1" aria-label="Activity actor" placeholder="Filter by actor" />
       </div>
-      <div class="flex flex-wrap items-center gap-2 text-xs">
-        <label class="flex items-center gap-1">From <input v-model="start" type="date" class="rounded-8 border-outline-gray-2 text-xs" /></label>
-        <label class="flex items-center gap-1">Through <input v-model="end" type="date" class="rounded-8 border-outline-gray-2 text-xs" /></label>
-      </div>
+      <details class="lead-date-filters">
+        <summary>Date range<span v-if="start || end" class="sr-only"> applied</span></summary>
+        <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
+          <label class="flex items-center gap-1">From <input v-model="start" type="date" class="rounded-8 border-outline-gray-2 text-xs" /></label>
+          <label class="flex items-center gap-1">Through <input v-model="end" type="date" class="rounded-8 border-outline-gray-2 text-xs" /></label>
+          <Button v-if="start || end" size="sm" variant="ghost" @click="start = ''; end = ''">Clear dates</Button>
+        </div>
+      </details>
     </div>
-    <div class="dock-body flex-1">
+    <div>
       <p v-if="error" role="alert" class="text-sm text-red-800">{{ error }}</p>
       <p v-else-if="!rows.length" class="dock-empty">{{ busy ? 'Loading activity…' : 'No activity matches these filters.' }}</p>
-      <article v-for="row in rows" :key="row.activity_key" class="flex gap-2 border-b border-outline-gray-1 py-2.5 last:border-0">
+      <article v-for="row in rows.slice(0, visibleLimit)" :key="row.activity_key" class="flex gap-3 border-b border-outline-gray-1 py-3 last:border-0">
         <span class="grid size-7 shrink-0 place-items-center rounded-8 bg-teal-50 text-teal-800"><Icon :name="`lucide-${kinds[row.kind][0]}`" class="size-4" /></span>
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"><strong class="text-sm">{{ row.kind }}</strong><time class="text-xs text-ink-gray-6" :title="date(row.timestamp, true)">{{ relative(row.timestamp) }} · {{ date(row.timestamp, true) }}</time></div>
@@ -111,7 +120,7 @@ function linkLabel(row) {
           </div>
         </div>
       </article>
-      <Button v-if="cursor" size="sm" variant="outline" :loading="busy" @click="load(true)">Load older activity</Button>
+      <Button v-if="cursor || visibleLimit < rows.length" class="mt-3" size="sm" variant="outline" :loading="busy" @click="showMore">Show older activity</Button>
     </div>
   </section>
 </template>

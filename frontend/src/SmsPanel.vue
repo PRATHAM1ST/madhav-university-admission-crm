@@ -54,8 +54,8 @@ const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: '
 
 <template>
   <section class="dock-body h-full" aria-label="SMS messaging">
-    <form class="grid gap-3 rounded-8 border border-outline-gray-2 bg-surface-gray-1 p-3" @submit.prevent="submit">
-      <div class="flex flex-wrap justify-between gap-2"><div><h2 class="font-semibold">SMS composer</h2><p class="mt-1 text-sm text-ink-gray-6">To {{ endpoint?.phone_e164 || detail.lead.mobile_no || 'Unverified recipient' }}</p></div><Badge label="Exotel SMS" theme="blue" /></div>
+    <form class="communication-form" @submit.prevent="submit">
+      <h2 class="text-lg font-semibold">New SMS</h2>
       <ChannelConsent channel="SMS" :endpoint="endpoint" />
       <label class="grid gap-1 text-sm">Approved SMS template<Select v-model="draft.template" :options="[{ label: 'Choose a template', value: '' }, ...templates.map(row => ({ label: row.title, value: row.name }))]" /></label>
       <p v-if="problem" role="alert" class="text-sm text-red-800">{{ problem }}</p>
@@ -74,7 +74,7 @@ const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: '
       </template>
       <div class="flex justify-end"><Button type="submit" variant="solid" icon-left="lucide-send" :loading="sending" :disabled="!preview || !!endpoint?.blocked_reason">Queue SMS</Button></div>
     </form>
-    <h2 class="mb-2 mt-4 text-lg font-semibold">Delivery history</h2>
+    <h2 class="mb-2 mt-5 text-lg font-semibold">Delivery history</h2>
     <p v-if="!history.length" class="dock-empty">No SMS requests for this applicant.</p>
     <article v-for="item in history" :key="item.name" class="grid gap-1 border-b border-outline-gray-2 py-2.5">
       <div class="flex flex-wrap items-center justify-between gap-2"><time class="text-sm text-ink-gray-6">{{ date(item.creation, true) }}</time><Badge :label="item.state === 'Accepted' ? 'Provider accepted' : item.state" :theme="tone(item.state)" /></div>
