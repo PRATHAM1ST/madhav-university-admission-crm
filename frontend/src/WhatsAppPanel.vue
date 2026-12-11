@@ -18,7 +18,9 @@ const body = computed(() => template.value ? template.value.body
   .replaceAll('{first_name}', lead.value.first_name || '')
   .replaceAll('{programme}', lead.value.uc_programme || '') : draft.value.reply)
 const canSend = computed(() => !!endpoint.value && !endpoint.value.blocked_reason
-  && !!body.value.trim() && (!!template.value || endpoint.value.reply_window_open))
+  && (!!body.value.trim() || (!!draft.value.attachment && !template.value))
+  && (!!template.value || endpoint.value.reply_window_open))
+const canReply = computed(() => endpoint.value?.reply_window_open && !endpoint.value.blocked_reason)
 const query = ref('')
 const scroll = ref(null)
 const items = ref([])
@@ -26,6 +28,9 @@ const before = ref(null)
 const unread = ref(0)
 const loading = ref(false)
 const problem = ref('')
+const reactingTo = ref('')
+const uploading = ref(false)
+const fileInput = ref(null)
 let latestRequest = 0
 let searchTimer
 const delivery = {
@@ -105,6 +110,34 @@ function quote(item) {
   draft.value.template = ''
 }
 
+function react(item, emoji) {
+  send({ channel: 'WhatsApp', operation: 'Reply', reply_to: item.item_key, reaction: emoji }, () => { reactingTo.value = '' })
+}
+
+async function attach(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file || !canReply.value || uploading.value) return
+  if (file.size > 3 * 1024 * 1024) {
+    problem.value = 'Choose an attachment of up to 3 MB.'
+    return
+  }
+  const current = draft.value
+  const applicant = lead.value.name
+  uploading.value = true
+  problem.value = ''
+  try {
+    const reader = new FileReader()
+    const content = await new Promise((resolve, reject) => {
+      reader.onload = () => resolve(reader.result.split(',')[1])
+      reader.onerror = reject
+      reader.readAsDataURL(file)
+    })
+    current.attachment = await call('whatsapp_media.attach', { lead: applicant, filename: file.name, content }, true)
+  } catch (err) { problem.value = err.message || 'The browser could not read this file.' }
+  finally { uploading.value = false }
+}
+
 async function copy(content) {
   try { await navigator.clipboard.writeText(content) }
   catch { problem.value = 'The browser could not copy this message.' }
@@ -117,9 +150,10 @@ function submit() {
     channel: 'WhatsApp',
     template: current.template || null,
     operation: current.template ? 'Template' : 'Reply',
-    content: current.template ? '' : current.reply,
+    content: current.template || current.attachment?.kind === 'audio' ? '' : current.reply,
     ...(current.template || !current.replyTo ? {} : { reply_to: current.replyTo.key }),
-  }, () => { current.template = ''; current.reply = ''; current.replyTo = null })
+    ...(current.template || !current.attachment ? {} : { attachment: current.attachment.file }),
+  }, () => { current.template = ''; current.reply = ''; current.replyTo = null; current.attachment = null })
 }
 </script>
 
@@ -145,19 +179,28 @@ function submit() {
         <p v-if="index === 0 || item.creation.slice(0, 10) !== items[index - 1].creation.slice(0, 10)" class="wa-day">{{ date(item.creation) }}</p>
         <article class="wa-bubble" :class="item.incoming ? 'incoming' : 'outgoing'">
           <blockquote v-if="item.quoted_message">{{ item.quoted_message }}</blockquote>
-          <p class="whitespace-pre-wrap">{{ item.content }}</p>
+          <img v-if="item.media?.kind === 'image'" :src="item.media.url" :alt="item.media.filename" loading="lazy" class="mb-1 max-h-52 max-w-full rounded-8 object-contain" />
+          <video v-if="item.media?.kind === 'video'" controls preload="none" :src="item.media.url" class="mb-1 max-h-52 max-w-full" />
+          <audio v-if="item.media?.kind === 'audio'" controls preload="none" :src="item.media.url" class="mb-1 max-w-full" />
+          <a v-if="item.media" :href="item.media.url" :download="item.media.filename" class="text-teal-800 underline">{{ item.media.filename }}</a>
+          <p v-if="item.content !== item.media?.filename" class="whitespace-pre-wrap" :aria-label="item.reaction ? 'Reaction' : undefined">{{ item.content }}</p>
           <div class="flex flex-wrap items-center justify-end gap-1.5 text-xs text-ink-gray-6">
             <span>{{ date(item.creation, true) }}</span>
             <span v-if="delivery[item.state]" class="flex items-center gap-1" :class="{ 'text-blue-700': item.state === 'Read' }" :title="delivery[item.state][0]">
               <Icon :name="'lucide-' + delivery[item.state][1]" class="size-3.5" />
               <span class="sr-only">{{ delivery[item.state][0] }}</span>
             </span>
-            <Button v-if="item.provider_id?.startsWith('wamid.') && endpoint?.reply_window_open && !endpoint.blocked_reason" icon="lucide-reply" size="sm" variant="ghost" aria-label="Quote message" @click="quote(item)" />
+            <Button v-if="item.provider_id?.startsWith('wamid.') && !item.reaction && canReply" icon="lucide-reply" size="sm" variant="ghost" aria-label="Quote message" @click="quote(item)" />
+            <Button v-if="item.provider_id?.startsWith('wamid.') && !item.reaction && canReply" icon="lucide-smile-plus" size="sm" variant="ghost" aria-label="React to message" @click="reactingTo = reactingTo === item.item_key ? '' : item.item_key" />
             <Button icon="lucide-copy" size="sm" variant="ghost" aria-label="Copy message" @click="copy(item.content)" />
+          </div>
+          <div v-if="reactingTo === item.item_key" class="flex flex-wrap gap-1">
+            <Button v-for="emoji in ['👍', '❤️', '😊', '🙏']" :key="emoji" :disabled="sending" size="sm" variant="outline" @click="react(item, emoji)">{{ emoji }}</Button>
           </div>
           <p v-if="['Unknown', 'Failed', 'Suppressed'].includes(item.state)" class="text-xs text-ink-gray-7">{{ item.reason }}</p>
           <Button v-if="item.state === 'Unknown'" size="sm" variant="ghost" @click="action('receipt', { ...item, channel: 'WhatsApp' })">Resolve simulation</Button>
           <Button v-if="item.state === 'Queued'" size="sm" variant="ghost" @click="action('cancel', item)">Cancel request</Button>
+          <Button v-if="item.state === 'Delivered'" size="sm" variant="ghost" @click="action('read_receipt', item)">Simulate read</Button>
         </article>
       </template>
     </div>
@@ -166,11 +209,14 @@ function submit() {
       <Select v-model="draft.template" aria-label="WhatsApp template" :options="[{ label: 'Choose approved template', value: '' }, ...templates.map(row => ({ label: row.title, value: row.name }))]" />
       <small v-if="template && fields.length" class="text-ink-gray-6">Variables filled from the applicant record{{ fields.includes('{first_name}') ? ' · First name' : '' }}{{ fields.includes('{programme}') ? ' · Programme' : '' }}</small>
       <strong v-if="template?.header_text">{{ template.header_text }}</strong>
-      <Textarea v-if="template || endpoint?.reply_window_open" :model-value="body" :readonly="!!template || !!endpoint?.blocked_reason" :rows="2" maxlength="2000" :aria-label="template ? 'Template preview' : 'WhatsApp reply'" placeholder="Write a reply" @update:model-value="draft.reply = $event" />
+      <Textarea v-if="template || (endpoint?.reply_window_open && draft.attachment?.kind !== 'audio')" :model-value="body" :readonly="!!template || !!endpoint?.blocked_reason" :rows="2" :maxlength="draft.attachment && !template ? 1024 : 2000" :aria-label="template ? 'Template preview' : 'WhatsApp reply'" :placeholder="draft.attachment ? 'Add an optional caption' : 'Write a reply'" @update:model-value="draft.reply = $event" />
       <small v-if="template?.footer_text">{{ template.footer_text }}</small>
       <small v-if="template?.quick_reply_buttons" class="text-ink-gray-6">Quick replies · {{ template.quick_reply_buttons.split('\n').join(' · ') }}</small>
       <div v-if="!template && endpoint?.reply_window_open && !endpoint.blocked_reason" class="flex flex-wrap gap-1">
-        <Button v-for="reply in quickReplies" :key="reply" size="sm" variant="outline" type="button" @click="draft.reply = (draft.reply + (draft.reply ? ' ' : '') + reply).slice(0, 2000)">{{ reply }}</Button>
+        <input ref="fileInput" type="file" class="hidden" accept="image/jpeg,image/png,application/pdf,video/mp4,audio/mp4,audio/mpeg,.m4a" @change="attach" />
+        <Button v-if="!draft.attachment" type="button" size="sm" variant="outline" icon-left="lucide-paperclip" :loading="uploading" @click="fileInput.click()">Attach file</Button>
+        <Button v-else type="button" size="sm" variant="outline" icon-left="lucide-x" @click="draft.attachment = null">Remove {{ draft.attachment.filename }}</Button>
+        <Button v-for="reply in draft.attachment ? [] : quickReplies" :key="reply" size="sm" variant="outline" type="button" @click="draft.reply = (draft.reply + (draft.reply ? ' ' : '') + reply).slice(0, 2000)">{{ reply }}</Button>
       </div>
       <div class="flex flex-wrap items-center justify-between gap-2">
         <Button v-if="endpoint?.mapping_status === 'Verified'" variant="ghost" type="button" size="sm" @click="action('incoming')">Simulate applicant reply</Button>

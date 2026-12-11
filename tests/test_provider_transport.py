@@ -40,3 +40,13 @@ class MockTransportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.provider("WhatsApp", {"WhatsApp": "https://graph.facebook.com"})
         self.provider("SMS", {"SMS": "https://sms-local.invalid"})
+
+    def test_meta_media_upload_and_reaction_use_a_single_provider(self):
+        provider = self.provider("WhatsApp")
+        media = {"id": provider.upload_media(b"fixture image", "image/png"), "kind": "image", "filename": "fixture.png"}
+        message = meta_request("image", "+919000000001", "Sample", media=media)
+        self.assertEqual(message.fields["image"], {"id": media["id"], "caption": "Sample"})
+        self.assertEqual(provider.dispatch(message, "Success").state, "Accepted")
+        reaction = meta_request("react", "+919000000001", "", reaction="👍", reply_to="wamid.original")
+        self.assertEqual(reaction.fields["reaction"], {"emoji": "👍", "message_id": "wamid.original"})
+        self.assertEqual(provider.dispatch(reaction, "Success").state, "Accepted")

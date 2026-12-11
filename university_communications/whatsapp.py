@@ -120,6 +120,11 @@ def conversation(lead, before="", query=""):
     for row in items:
         metadata = json.loads(row.pop("metadata") or "{}")
         row["quoted_message"] = metadata.get("quoted_message")
+        row["reaction"] = metadata.get("reaction")
+        attachment = metadata.get("attachment")
+        if attachment:
+            row["media"] = {key: attachment[key] for key in ("kind", "filename")}
+            row["media"]["url"] = f"/api/method/university_communications.whatsapp_media.download?intent={row.name}"
     cursor = f"{items[-1].creation}|{items[-1].item_key}" if len(rows) > PAGE_SIZE else None
     return {"items": items[::-1], "before": cursor, "unread": unread}
 

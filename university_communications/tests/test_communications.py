@@ -5,7 +5,7 @@ import uuid
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime
-from university_communications import activity, api, assignments, calls, campaigns, consent, sms, whatsapp
+from university_communications import activity, api, assignments, calls, campaigns, consent, sms, whatsapp, whatsapp_media
 from university_communications.dispatch import dispatch_intent, sweep
 from university_communications.events import apply_receipt, emit_dummy_receipt
 from university_communications.install import seed_configuration
@@ -98,6 +98,24 @@ class TestCommunications(FrappeTestCase):
         finally:
             frappe.db.set_value("UC Template", doc.name, original)
             frappe.db.delete("UC Access Audit", {"target_name": doc.name, "action": "WhatsApp template reviewed"})
+
+    def test_whatsapp_attachment_dispatch_and_private_download(self):
+        api.simulate_incoming(self.lead, "Please send the fictional brochure", self.prefix)
+        attachment = whatsapp_media.attach(self.lead, self.prefix + ".png",
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+X5sAAAAASUVORK5CYII=")
+        try:
+            queued = self.send(template=None, operation="Reply", attachment=attachment["file"])
+            self.assertEqual(dispatch_intent(queued["name"]), "Accepted")
+            shown = whatsapp.conversation(self.lead)["items"][-1]
+            self.assertEqual(shown.media["kind"], "image")
+            whatsapp_media.download(queued["name"])
+            self.assertEqual(frappe.local.response["content_type"], "image/png")
+            frappe.set_user(self.users[1])
+            with self.assertRaises(frappe.PermissionError):
+                whatsapp_media.download(queued["name"])
+        finally:
+            frappe.set_user("Administrator")
+            frappe.delete_doc("File", attachment["file"], ignore_permissions=True)
 
     def test_sms_preview_and_retry_of_a_confirmed_rejection(self):
         template = frappe.db.get_value("UC Template", {"template_revision_key": "follow-up-sms-en-v1"})

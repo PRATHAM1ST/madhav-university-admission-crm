@@ -11,6 +11,6 @@ export const layouts = new Map()
 
 export function leadDraft(lead, channel) {
   const key = `${lead}:${channel}`
-  if (!drafts.has(key)) drafts.set(key, { template: '', reply: '', replyTo: null })
+  if (!drafts.has(key)) drafts.set(key, { template: '', reply: '', replyTo: null, attachment: null })
   return drafts.get(key)
 }

@@ -1,9 +1,8 @@
 """SQL is the durable queue; Redis only schedules execution."""
 from datetime import timedelta
-import json
 import frappe
 from frappe.utils import now_datetime
-from university_communications.api import lock
+from university_communications.api import lock, parse
 from university_communications.exotel import request_for
 from university_communications.knowledge import share_version, shareable_resource
 from university_communications.policy import eligibility, template_fingerprint
@@ -28,6 +27,17 @@ def dispatch_intent(name):
         resource = shareable_resource(doc.reference_resource, for_update=True)
         if not resource or share_version(resource) != doc.reference_version:
             error = "The reference was changed or withdrawn after this message was queued."
+    variables = parse(doc.variables_json) or {}
+    attachment_info = variables.get("attachment") if doc.channel == "WhatsApp" else None
+    attachment_data = None
+    if not error and attachment_info:
+        from university_communications.whatsapp_media import read_attachment
+        try:
+            details, attachment_data = read_attachment(doc.lead, attachment_info["file"])
+            if details["sha256"] != attachment_info["sha256"]:
+                error = "The attachment changed after this message was queued."
+        except (frappe.DoesNotExistError, frappe.ValidationError, frappe.PermissionError):
+            error = "The attachment is unavailable."
     if error:
         frappe.db.set_value("UC Outbox", name, {"state": "Suppressed", "reason": error})
         return "Suppressed"
@@ -48,9 +58,11 @@ def dispatch_intent(name):
         from university_communications.calls import device_for
         agent = device_for(doc.requested_by)
     try:
-        variables = json.loads(doc.variables_json) if isinstance(doc.variables_json, str) else doc.variables_json
         options = {"template": tpl.as_dict() if tpl else None, "variables": variables}
-        request = (meta_request(name, ep.phone_e164, doc.content, reply_to=(variables or {}).get("reply_to"), **options)
+        media = ({**attachment_info, "id": provider.upload_media(attachment_data, attachment_info["mime"])}
+                 if attachment_info else None)
+        request = (meta_request(name, ep.phone_e164, variables.get("caption", doc.content), reply_to=variables.get("reply_to"),
+                                reaction=variables.get("reaction"), media=media, **options)
                    if doc.channel == "WhatsApp" else request_for(doc.channel, name, ep.phone_e164, doc.content, agent=agent, **options))
         result = provider.dispatch(request, doc.scenario)
         state, provider_id, reason = result.state, result.provider_object_id, result.reason

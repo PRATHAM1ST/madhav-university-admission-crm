@@ -12,6 +12,7 @@ from university_communications.exotel import Request, normalize_receipt, receipt
 PHONE_ID = "100000000000001"
 META_VERSION = "v23.0"
 META_PATH = f"/{META_VERSION}/{PHONE_ID}/messages"
+MEDIA_PATH = f"/{META_VERSION}/{PHONE_ID}/media"
 TEMPLATE_PATH = f"/{META_VERSION}/100000000000002/message_templates"
 EXOTEL_SID = "fictional-university"
 ORIGINS = {
@@ -33,7 +34,8 @@ class DispatchResult:
     reason: str = ""
 
 
-def meta_request(correlation, recipient, content, *, template=None, variables=None, reply_to=None):
+def meta_request(correlation, recipient, content, *, template=None, variables=None, reply_to=None,
+                 reaction=None, media=None):
     fields = {
         "messaging_product": "whatsapp", "recipient_type": "individual", "to": recipient.lstrip("+"),
         "biz_opaque_callback_data": correlation,
@@ -55,8 +57,19 @@ def meta_request(correlation, recipient, content, *, template=None, variables=No
         if components:
             details["components"] = components
         fields.update(type="template", template=details)
+    elif reaction:
+        fields.update(type="reaction", reaction={"message_id": reply_to, "emoji": reaction})
     else:
-        fields.update(type="text", text={"body": content})
+        if media:
+            kind = media["kind"]
+            details = {"id": media["id"]}
+            if kind == "document":
+                details["filename"] = media["filename"]
+            if content and kind != "audio":
+                details["caption"] = content
+            fields.update({"type": kind, kind: details})
+        else:
+            fields.update(type="text", text={"body": content})
         if reply_to:
             fields["context"] = {"message_id": reply_to}
     return Request(META_PATH, "json", fields, correlation)
@@ -126,6 +139,13 @@ class DummyProvider:
         }
         if not hmac.compare_digest(authorization, self.authorization):
             return 401, error
+        if self.channel == "WhatsApp" and url == self.origin + MEDIA_PATH:
+            if method != "POST":
+                return 405, error
+            if encoding != "multipart" or fields.get("messaging_product") != "whatsapp" or not fields.get("file") or not fields.get("type"):
+                return 400, error
+            digest = hashlib.sha256(fields["file"]).hexdigest()
+            return 200, {"id": str(int(digest[:13], 16))}
         if url != self.origin + self.path:
             return 404, error
         if method != "POST":
@@ -154,11 +174,20 @@ class DummyProvider:
                     and bool(re.fullmatch(r"[1-9]\d{7,14}", fields.get("to", "")))
                     and bool(fields.get("biz_opaque_callback_data"))
                     and ((kind == "text" and bool(content.get("body")))
+                         or (kind in ("image", "document", "video", "audio") and bool(content.get("id")))
+                         or (kind == "reaction" and bool(content.get("message_id")) and bool(content.get("emoji")))
                          or (kind == "template" and bool(content.get("name"))
                              and bool(content.get("language", {}).get("code")))))
         required = ("From", "To", "CustomField", "StatusCallback")
         required += ("CallerId",) if self.channel == "Voice" else ("Body", "DltEntityId", "DltTemplateId")
         return encoding == "form" and all(fields.get(key) for key in required)
+
+    def upload_media(self, data, mime):
+        status, result = self.exchange("POST", self.origin + MEDIA_PATH, self.authorization, "multipart",
+                                       {"messaging_product": "whatsapp", "file": data, "type": mime}, "Success")
+        if status != 200:
+            raise ValueError("Meta fixture rejected the upload.")
+        return result["id"]
 
     def receipt(self, provider_id, correlation, state, *, recipient="", timestamp="0"):
         if self.channel == "WhatsApp":

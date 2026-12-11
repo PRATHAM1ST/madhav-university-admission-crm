@@ -252,12 +252,13 @@ def record_consent(lead, channel, action, evidence, event_key=None, source="Reco
 
 
 @frappe.whitelist(methods=["POST"])
-def send_message(lead, channel, idempotency_key, template=None, content="", operation="Template", scenario="Success", reply_to=None):
+def send_message(lead, channel, idempotency_key, template=None, content="", operation="Template", scenario="Success", reply_to=None, attachment=None, reaction=None):
     require_lead(lead, write=True)
-    return queue_intent(lead, channel, idempotency_key, template=template, content=content, operation=operation, scenario=scenario, reply_to=reply_to)
+    return queue_intent(lead, channel, idempotency_key, template=template, content=content, operation=operation,
+                        scenario=scenario, reply_to=reply_to, attachment=attachment, reaction=reaction)
 
 
-def queue_intent(lead, channel, idempotency_key, *, template=None, content="", operation="Template", scenario="Success", campaign=None, actor=None, reference_resource=None, reference_version=None, reply_to=None):
+def queue_intent(lead, channel, idempotency_key, *, template=None, content="", operation="Template", scenario="Success", campaign=None, actor=None, reference_resource=None, reference_version=None, reply_to=None, attachment=None, reaction=None):
     actor = actor or frappe.session.user
     scenarios = VOICE_SCENARIOS if channel == "Voice" else SCENARIOS
     if channel not in CHANNELS or scenario not in scenarios or operation not in ("Template", "Reply", "Call"):
@@ -270,10 +271,17 @@ def queue_intent(lead, channel, idempotency_key, *, template=None, content="", o
     payload = {"lead": lead, "channel": channel, "template": template or None, "content": content or "", "operation": operation, "scenario": scenario, "campaign": campaign}
     if reference_resource:
         payload.update({"reference_resource": reference_resource, "reference_version": reference_version})
-    if reply_to:
+    if reply_to or attachment or reaction:
         if channel != "WhatsApp" or operation != "Reply":
-            frappe.throw("Quoted replies are available only for WhatsApp replies.")
-        payload["reply_to"] = checked_text(reply_to, "Quoted message", 160)
+            frappe.throw("Quotes, reactions and attachments require a WhatsApp reply.")
+        if reply_to:
+            payload["reply_to"] = checked_text(reply_to, "Quoted message", 160)
+        if attachment:
+            payload["attachment"] = checked_text(attachment, "Attachment", 140)
+        if reaction:
+            if not reply_to or attachment or content or reaction not in ("👍", "❤️", "😊", "🙏"):
+                frappe.throw("Choose a supported reaction and a message to react to.")
+            payload["reaction"] = reaction
     payload_hash = fingerprint(payload)
     endpoint = endpoint_for(lead, channel)
     if not endpoint:
@@ -300,10 +308,20 @@ def queue_intent(lead, channel, idempotency_key, *, template=None, content="", o
     if operation == "Template":
         content, variables = render_for_lead(tpl, frappe.get_doc("CRM Lead", lead))
     elif operation == "Reply":
-        content = checked_text(content, "Message", 2000)
+        content = checked_text(content, "Message", 1024 if attachment else 2000, required=not (attachment or reaction))
         if reply_to:
             from university_communications.whatsapp import quoted_message
             variables = quoted_message(lead, payload["reply_to"])
+        if reaction:
+            variables["reaction"] = reaction
+            content = reaction
+        if attachment:
+            from university_communications.whatsapp_media import read_attachment
+            details, _ = read_attachment(lead, payload["attachment"])
+            if details["kind"] == "audio" and content:
+                frappe.throw("Audio messages do not support a caption.")
+            variables.update(attachment={"file": payload["attachment"], **details}, caption=content)
+            content = content or details["filename"]
     else:
         content = "Simulated counsellor call"
     ep = frappe.get_doc("UC Endpoint", endpoint)
