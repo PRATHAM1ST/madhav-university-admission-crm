@@ -282,7 +282,7 @@ function editResource(row) {
           <Select :model-value="archived" :options="[{ value: '0', label: 'Active notes' }, { value: '1', label: 'Archived notes' }]" @update:model-value="value => { archived = value; resetView(); load() }" />
         </label>
       </div>
-      <div v-if="tab === 'library' && selectedProgramme?.overview" class="rounded-8 border border-outline-gray-2 px-3 py-2">
+      <div v-if="tab === 'library' && selectedProgramme?.overview" class="reference-programme">
         <details><summary class="cursor-pointer font-medium">About {{ selectedProgramme.title }}</summary><p class="mt-2 whitespace-pre-wrap break-words text-sm text-ink-gray-7">{{ selectedProgramme.overview }}</p></details>
         <Button v-if="allowInterest && selectedProgramme.name !== data.interest?.name" class="mt-2" variant="ghost" size="sm" :loading="busy" @click="setInterest">Set as lead interest</Button>
       </div>
@@ -306,7 +306,7 @@ function editResource(row) {
       </template>
       <template v-else>
         <p v-if="!results.length && !loading" class="reference-empty">{{ tab === 'notes' ? 'No personal notes in this view.' : 'No resources match these filters.' }}</p>
-        <div v-if="results.length" class="grid gap-2" :aria-busy="loading">
+        <div v-if="results.length" class="reference-results grid gap-2" :aria-busy="loading">
           <article v-for="item in results" :key="item.name" class="reference-result">
             <button type="button" class="reference-result-title" :aria-expanded="expanded === item.name" @click="toggle(item.name)">
               <span class="min-w-0 flex-1">

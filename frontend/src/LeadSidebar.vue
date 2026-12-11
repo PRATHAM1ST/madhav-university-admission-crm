@@ -1,6 +1,6 @@
 <script setup>
 import { computed, inject, ref } from 'vue'
-import { Button, Icon, Select } from 'frappe-ui'
+import { Button, Select } from 'frappe-ui'
 import { date, plain } from './api'
 import { workspaceContext } from './leadWorkspace'
 
@@ -14,11 +14,8 @@ const notes = computed(() => showAllNotes.value ? detail.value.notes : detail.va
 
 <template>
   <aside class="lead-overview" aria-label="Applicant overview">
-    <section id="lead-applicant" class="lead-card" tabindex="-1" aria-labelledby="lead-applicant-title">
-      <div class="lead-section-heading">
-        <h2 id="lead-applicant-title">Applicant details</h2>
-        <a :href="`/app/crm-lead/${lead.name}`" class="lead-text-link" aria-label="Open applicant in Frappe"><Icon name="lucide-external-link" class="size-3.5" /> Frappe</a>
-      </div>
+    <section id="lead-applicant" class="lead-section" tabindex="-1" aria-labelledby="lead-applicant-title">
+      <div class="lead-section-heading"><h2 id="lead-applicant-title">Applicant details</h2></div>
       <dl class="lead-facts">
         <div><dt>Phone</dt><dd>{{ lead.mobile_no || '—' }}</dd></div>
         <div><dt>Email</dt><dd>{{ lead.email || '—' }}</dd></div>
@@ -34,7 +31,7 @@ const notes = computed(() => showAllNotes.value ? detail.value.notes : detail.va
         <Button v-if="boot.is_manager" size="sm" variant="ghost" @click="action('reassign')">Reassign</Button>
       </div>
     </section>
-    <section id="lead-tasks" class="lead-card" tabindex="-1" aria-labelledby="lead-tasks-title">
+    <section id="lead-tasks" class="lead-section" tabindex="-1" aria-labelledby="lead-tasks-title">
       <div class="lead-section-heading"><h2 id="lead-tasks-title">Follow-ups</h2><Button size="sm" variant="ghost" icon-left="lucide-plus" @click="action('note')">Schedule</Button></div>
       <p v-if="!tasks.length" class="lead-section-empty">No open follow-ups.</p>
       <div v-for="task in tasks" :key="task.name" class="dock-row">
@@ -43,7 +40,7 @@ const notes = computed(() => showAllNotes.value ? detail.value.notes : detail.va
       </div>
       <Button v-if="detail.tasks.length > 3" size="sm" variant="ghost" class="mt-2" :aria-expanded="showAllTasks" @click="showAllTasks = !showAllTasks">{{ showAllTasks ? 'Show fewer' : `Show all ${detail.tasks.length} follow-ups` }}</Button>
     </section>
-    <section id="lead-notes" class="lead-card" tabindex="-1" aria-labelledby="lead-notes-title">
+    <section id="lead-notes" class="lead-section" tabindex="-1" aria-labelledby="lead-notes-title">
       <div class="lead-section-heading"><h2 id="lead-notes-title">Notes</h2><Button size="sm" variant="ghost" icon-left="lucide-plus" @click="action('note')">Add note</Button></div>
       <p v-if="!notes.length" class="lead-section-empty">No notes yet.</p>
       <article v-for="note in notes" :key="note.name" class="border-b border-outline-gray-1 py-2.5 last:border-0">

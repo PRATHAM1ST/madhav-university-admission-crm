@@ -181,11 +181,17 @@ function maximize() {
 <template>
   <div class="lead-workspace">
     <header class="lead-masthead">
-      <Avatar :label="lead.lead_name" size="xl" />
-      <div class="min-w-0 flex-1">
-        <div class="flex flex-wrap items-center gap-2"><h1 class="text-2xl font-semibold">{{ lead.lead_name }}</h1><Badge :theme="tone(lead.uc_stage)" :label="lead.uc_stage" /></div>
-        <p class="mt-1 text-sm text-ink-gray-6">{{ lead.uc_programme }} · {{ lead.uc_cycle }}</p>
+      <Avatar :label="lead.lead_name" aria-hidden="true" size="xl" class="size-11" />
+      <div class="min-w-0">
+        <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          <h1 class="break-words text-3xl font-semibold">{{ lead.lead_name }}</h1>
+          <Badge :theme="tone(lead.uc_stage)" :label="lead.uc_stage" />
+        </div>
+        <p v-if="lead.uc_programme || lead.uc_cycle" class="mt-1 break-words text-sm text-ink-gray-6">{{ [lead.uc_programme, lead.uc_cycle].filter(Boolean).join(' · ') }}</p>
       </div>
+      <a :href="`/app/crm-lead/${lead.name}`" class="lead-text-link">
+        Open in Frappe <Icon name="lucide-external-link" class="size-3.5" />
+      </a>
     </header>
     <div class="lead-page-grid">
       <section id="lead-communications" class="lead-communications" tabindex="-1" aria-labelledby="lead-communications-title">
@@ -213,11 +219,11 @@ function maximize() {
         </template>
       </section>
       <LeadSidebar />
-      <section id="lead-activity" class="lead-card lead-activity" tabindex="-1" aria-labelledby="lead-activity-title">
+      <section id="lead-activity" class="lead-section lead-activity" tabindex="-1" aria-labelledby="lead-activity-title">
         <div class="lead-section-heading"><h2 id="lead-activity-title">Activity</h2></div>
         <ActivityPanel />
       </section>
-      <section class="lead-card lead-reference" aria-labelledby="lead-reference-title">
+      <section class="lead-section lead-reference" aria-labelledby="lead-reference-title">
         <div class="lead-section-heading"><h2 id="lead-reference-title">Reference library</h2></div>
         <ReferencePanel :lead-id="lead.name" allow-interest @queued="emit('refresh', lead.name)" @interest="emit('refresh', lead.name)" />
       </section>

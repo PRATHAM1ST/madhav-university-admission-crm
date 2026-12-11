@@ -13,7 +13,7 @@ const history = computed(() => detail.value.calls.items.filter(row => !missedOnl
 
 <template>
   <section class="dock-body h-full" aria-label="Calling console and history">
-    <div class="mb-3 grid gap-2 rounded-8 border border-teal-100 bg-teal-50 p-3">
+    <div class="mb-3 grid gap-2 border-b border-outline-gray-2 pb-3">
       <div class="flex flex-wrap justify-between gap-2">
         <div><h2 class="font-semibold">Call applicant</h2><p class="mt-1 text-sm text-ink-gray-7">{{ detail.lead.lead_name }}</p></div>
         <Button variant="solid" icon-left="lucide-phone" :disabled="!voice || !!voice.blocked_reason" @click="action('call')">Simulate call</Button>

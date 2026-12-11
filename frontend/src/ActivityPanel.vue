@@ -95,7 +95,7 @@ function linkLabel(row) {
         <Select v-model="kind" aria-label="Activity type" :options="[{ label: 'All activity', value: '' }, ...Object.keys(kinds)]" />
         <TextInput v-model="actor" class="min-w-24 flex-1" aria-label="Activity actor" placeholder="Filter by actor" />
       </div>
-      <details class="lead-date-filters">
+      <details class="lead-date-filters" :class="{ 'lead-date-filters-applied': start || end }">
         <summary>Date range<span v-if="start || end" class="sr-only"> applied</span></summary>
         <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
           <label class="flex items-center gap-1">From <input v-model="start" type="date" class="rounded-8 border-outline-gray-2 text-xs" /></label>
@@ -106,21 +106,25 @@ function linkLabel(row) {
     </div>
     <div>
       <p v-if="error" role="alert" class="text-sm text-red-800">{{ error }}</p>
-      <p v-else-if="!rows.length" class="dock-empty">{{ busy ? 'Loading activity…' : 'No activity matches these filters.' }}</p>
-      <article v-for="row in rows.slice(0, visibleLimit)" :key="row.activity_key" class="flex gap-3 border-b border-outline-gray-1 py-3 last:border-0">
-        <span class="grid size-7 shrink-0 place-items-center rounded-8 bg-teal-50 text-teal-800"><Icon :name="`lucide-${kinds[row.kind][0]}`" class="size-4" /></span>
-        <div class="min-w-0 flex-1">
-          <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"><strong class="text-sm">{{ row.kind }}</strong><time class="text-xs text-ink-gray-6" :title="date(row.timestamp, true)">{{ relative(row.timestamp) }} · {{ date(row.timestamp, true) }}</time></div>
-          <p class="mt-0.5 text-xs text-ink-gray-6">{{ row.actor }}</p>
-          <p v-if="row.content" class="mt-1 whitespace-pre-wrap break-words text-sm">{{ ['Note', 'Task', 'Call'].includes(row.kind) ? plain(row.content) : row.content }}</p>
-          <div class="mt-1 flex flex-wrap items-center gap-1">
-            <Badge v-if="row.outcome" :label="row.outcome" />
-            <a v-if="row.kind === 'Campaign'" href="#/campaigns" class="text-xs text-teal-800 underline">{{ linkLabel(row) }}</a>
-            <Button v-else size="sm" variant="ghost" @click="follow(row)">{{ linkLabel(row) }}</Button>
+      <p v-else-if="!rows.length" class="lead-section-empty">{{ busy ? 'Loading activity…' : 'No activity matches these filters.' }}</p>
+      <ol v-if="rows.length" class="lead-timeline" aria-label="Activity events">
+        <li v-for="row in rows.slice(0, visibleLimit)" :key="row.activity_key">
+          <span class="lead-timeline-marker"><Icon :name="`lucide-${kinds[row.kind][0]}`" class="size-3.5" /></span>
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
+              <p class="flex flex-wrap items-baseline gap-x-2"><strong class="text-sm">{{ row.kind }}</strong><span class="text-xs text-ink-gray-6">{{ row.actor }}</span></p>
+              <time class="text-xs text-ink-gray-6" :title="date(row.timestamp, true)">{{ relative(row.timestamp) }} · {{ date(row.timestamp, true) }}</time>
+            </div>
+            <p v-if="row.content" class="mt-1 whitespace-pre-wrap break-words text-sm">{{ ['Note', 'Task', 'Call'].includes(row.kind) ? plain(row.content) : row.content }}</p>
+            <div class="mt-1 flex flex-wrap items-center gap-1">
+              <Badge v-if="row.outcome" :label="row.outcome" />
+              <a v-if="row.kind === 'Campaign'" href="#/campaigns" class="text-xs text-teal-800 underline">{{ linkLabel(row) }}</a>
+              <Button v-else size="sm" variant="ghost" @click="follow(row)">{{ linkLabel(row) }}</Button>
+            </div>
           </div>
-        </div>
-      </article>
-      <Button v-if="cursor || visibleLimit < rows.length" class="mt-3" size="sm" variant="outline" :loading="busy" @click="showMore">Show older activity</Button>
+        </li>
+      </ol>
+      <Button v-if="cursor || visibleLimit < rows.length" class="mt-2" size="sm" variant="ghost" :loading="busy" @click="showMore">Show older activity</Button>
     </div>
   </section>
 </template>
