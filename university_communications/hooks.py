@@ -19,6 +19,7 @@ override_whitelisted_methods = {
         "crm.api.whatsapp.react_on_whatsapp_message",
     )
 }
+override_whitelisted_methods["crm.api.notifications.get_notifications"] = "university_communications.activity.native_notifications"
 doc_events = {
     "CRM Exotel Settings": {"before_validate": "university_communications.native.validate_exotel_settings"},
     "UC Template": {"validate": "university_communications.whatsapp.reset_changed_template"},

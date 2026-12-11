@@ -16,6 +16,7 @@ provide(workspaceContext, {
   action: (...args) => emit('action', ...args), update: values => emit('update', values),
   send: (...args) => emit('send', ...args), refresh: () => emit('refresh', lead.value.name),
   refreshTemplates: () => emit('templates'),
+  openPanel: id => desktop.value ? showPanel(id) : (mobilePanel.value = id),
 })
 const presets = [
   { label: 'Default admissions', value: 'default' }, { label: 'Calling focused', value: 'calling' },

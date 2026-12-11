@@ -11,7 +11,7 @@ from university_communications.policy import audit, eligibility, endpoint_for, t
 @frappe.whitelist()
 def list_campaigns():
     require_manager()
-    return frappe.get_list("UC Campaign", fields=["name", "title", "state", "template", "eligible_count", "excluded_count", "created_by", "approved_by", "creation"], order_by="creation desc", limit_page_length=100)
+    return frappe.get_list("UC Campaign", fields=["name", "title", "state", "template", "eligible_count", "excluded_count", "created_by", "approved_by", "creation"], order_by="creation desc, name desc", limit_page_length=100)
 
 
 @frappe.whitelist(methods=["POST"])

@@ -5,6 +5,7 @@ import SmsPanel from './SmsPanel.vue'
 import CallingPanel from './CallingPanel.vue'
 import ReferencePanel from './ReferencePanel.vue'
 import WhatsAppPanel from './WhatsAppPanel.vue'
+import ActivityPanel from './ActivityPanel.vue'
 import { date, plain } from './api'
 import { workspaceContext } from './leadWorkspace'
 
@@ -15,17 +16,13 @@ const visible = ref(props.params?.api.isVisible ?? true)
 const visibility = props.params?.api.onDidVisibilityChange(event => { visible.value = event.isVisible })
 onUnmounted(() => visibility?.dispose())
 const lead = computed(() => detail.value.lead)
-const activity = computed(() => [
-  ...detail.value.outbox.map(row => ({ ...row, label: row.channel, key: 'out-' + row.name })),
-  ...detail.value.incoming.map(row => ({ ...row, label: 'Incoming WhatsApp', key: 'in-' + row.name })),
-  ...detail.value.notes.map(row => ({ ...row, label: 'Note', content: plain(row.content), key: 'note-' + row.name })),
-].sort((a, b) => b.creation.localeCompare(a.creation) || b.key.localeCompare(a.key)))
 </script>
 
 <template>
   <WhatsAppPanel v-if="id === 'whatsapp'" :visible="visible" />
   <SmsPanel v-else-if="id === 'sms'" :visible="visible" />
   <CallingPanel v-else-if="id === 'calling'" />
+  <ActivityPanel v-else-if="id === 'activity'" :visible="visible" />
   <section v-else class="dock-body h-full">
     <template v-if="id === 'applicant'">
       <div class="grid gap-4">
@@ -40,13 +37,6 @@ const activity = computed(() => [
         <div class="flex flex-wrap items-center justify-between gap-2"><div><div class="text-sm text-ink-gray-6">Assigned to</div>{{ lead.assigned_name || lead.lead_owner || 'Unassigned' }}</div><Button v-if="boot.is_manager" variant="ghost" @click="action('reassign')">Reassign</Button></div>
         <a class="flex items-center gap-2 text-sm hover:underline" :href="`/app/crm-lead/${lead.name}`"><Icon name="lucide-external-link" class="size-4" /> Open in Frappe</a>
       </div>
-    </template>
-    <template v-else-if="id === 'activity'">
-      <p v-if="!activity.length" class="dock-empty">Applicant activity will appear here.</p>
-      <article v-for="item in activity" :key="item.key" class="border-b border-outline-gray-1 py-2 last:border-0">
-        <div class="flex flex-wrap justify-between gap-1 text-sm text-ink-gray-6"><strong>{{ item.label }}</strong><span>{{ date(item.creation, true) }}</span></div>
-        <p class="mt-1 whitespace-pre-wrap break-words">{{ item.content }}</p>
-      </article>
     </template>
     <template v-else-if="id === 'notes'">
       <Button variant="outline" icon-left="lucide-plus" class="mb-2" @click="action('note')">Add note</Button>

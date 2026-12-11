@@ -76,7 +76,7 @@ def list_leads(search="", stage="", priority="", offset=0, followups=0, assignme
         filters["uc_next_follow_up"] = ["is", "set"]
     search = checked_text(search, "Search", 120, required=False)
     or_filters = [["lead_name", "like", f"%{search}%"], ["uc_programme", "like", f"%{search}%"], ["mobile_no", "like", f"%{search}%"]] if search else None
-    rows = frappe.get_list("CRM Lead", fields=LEAD_FIELDS, filters=filters, or_filters=or_filters, order_by="uc_next_follow_up asc" if cint(followups) else "modified desc", limit_start=max(0, cint(offset)), limit_page_length=51)
+    rows = frappe.get_list("CRM Lead", fields=LEAD_FIELDS, filters=filters, or_filters=or_filters, order_by="uc_next_follow_up asc, name asc" if cint(followups) else "modified desc, name desc", limit_start=max(0, cint(offset)), limit_page_length=51)
     owner_ids = {row.lead_owner for row in rows if row.lead_owner}
     owners = {row.name: row.full_name for row in frappe.get_all(
         "User", filters={"name": ["in", list(owner_ids)]}, fields=["name", "full_name"],
@@ -103,7 +103,19 @@ def lead_detail(name):
     endpoints = summaries(name)
     lead = {k: doc.get(k) for k in LEAD_FIELDS}
     lead["assigned_name"] = frappe.db.get_value("User", doc.lead_owner, "full_name") if doc.lead_owner else None
-    return {"lead": lead, "endpoints": endpoints, "outbox": frappe.get_list("UC Outbox", filters={"lead": name}, fields=["name", "channel", "content", "state", "reason", "creation", "crm_call_log", "scenario", "sms_segments"], order_by="creation desc", limit_page_length=100), "incoming": frappe.get_list("UC Provider Event", filters={"lead": name, "event_type": "Incoming"}, fields=["name", "channel", "content", "creation"], order_by="creation desc", limit_page_length=100), "notes": frappe.get_all("Comment", filters={"reference_doctype": "CRM Lead", "reference_name": name, "comment_type": "Comment"}, fields=["name", "content", "creation", "comment_by"], order_by="creation desc", limit=50), "tasks": frappe.get_all("ToDo", filters={"reference_type": "CRM Lead", "reference_name": name, "status": "Open", "uc_follow_up": 1}, fields=["name", "description", "date", "uc_due_at", "allocated_to", "status"], order_by="uc_due_at asc", limit=100)}
+    return {
+        "lead": lead,
+        "endpoints": endpoints,
+        "outbox": frappe.get_list("UC Outbox", filters={"lead": name},
+                                  fields=["name", "channel", "content", "state", "reason", "creation", "crm_call_log", "scenario", "sms_segments"],
+                                  order_by="creation desc, name desc", limit_page_length=100),
+        "incoming": frappe.get_list("UC Provider Event", filters={"lead": name, "event_type": "Incoming"},
+                                    fields=["name", "channel", "content", "creation"], order_by="creation desc, name desc", limit_page_length=100),
+        "notes": frappe.get_all("Comment", filters={"reference_doctype": "CRM Lead", "reference_name": name, "comment_type": "Comment"},
+                                fields=["name", "content", "creation", "comment_by"], order_by="creation desc, name desc", limit=50),
+        "tasks": frappe.get_all("ToDo", filters={"reference_type": "CRM Lead", "reference_name": name, "status": "Open", "uc_follow_up": 1},
+                                fields=["name", "description", "date", "uc_due_at", "allocated_to", "status"], order_by="uc_due_at asc, name asc", limit=100),
+    }
 
 
 @frappe.whitelist(methods=["POST"])
@@ -361,7 +373,7 @@ def simulate_incoming(lead, content, event_key=None):
 def communication_log(channel=None):
     require_staff()
     filters = {"channel": channel} if channel in CHANNELS else {"channel": ["in", ["WhatsApp", "SMS"]]} if channel == "Messages" else {}
-    rows = frappe.get_list("UC Outbox", filters=filters, fields=["name", "lead", "channel", "content", "state", "reason", "creation", "crm_call_log", "scenario"], order_by="creation desc", limit_page_length=100)
+    rows = frappe.get_list("UC Outbox", filters=filters, fields=["name", "lead", "channel", "content", "state", "reason", "creation", "crm_call_log", "scenario"], order_by="creation desc, name desc", limit_page_length=100)
     for row in rows:
         row["lead_name"] = frappe.db.get_value("CRM Lead", row.lead, "lead_name")
     return rows

@@ -5,7 +5,7 @@ import uuid
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime
-from university_communications import api, assignments, calls, campaigns, consent, sms, whatsapp
+from university_communications import activity, api, assignments, calls, campaigns, consent, sms, whatsapp
 from university_communications.dispatch import dispatch_intent, sweep
 from university_communications.events import apply_receipt, emit_dummy_receipt
 from university_communications.install import seed_configuration
@@ -133,6 +133,18 @@ class TestCommunications(FrappeTestCase):
         api.record_consent(self.lead, "WhatsApp", "Grant", "Permission for this number", source="Fictional intake form")
         self.assertEqual(self.send(idempotency_key=self.prefix + "-with-grant")["state"], "Queued")
         self.assertEqual([row.phone_e164 for row in consent.history(self.lead, "WhatsApp")], ["+919000000005", "+919999999999"])
+
+    def test_activity_uses_deterministic_ties_and_lead_permissions(self):
+        notes = [api.add_note(self.lead, text)["name"] for text in ("First note", "Second note")]
+        timestamp = now_datetime()
+        for note in notes:
+            frappe.db.set_value("Comment", note, "creation", timestamp)
+        self.assertEqual([row.document for row in activity.timeline(self.lead, kind="Note", actor=self.users[0])["items"]],
+                         sorted(notes, reverse=True))
+        self.assertEqual(activity.timeline(self.lead, kind="Note", actor="wrong@example.test")["items"], [])
+        frappe.set_user(self.users[1])
+        with self.assertRaises(frappe.PermissionError):
+            activity.timeline(self.lead)
 
     def test_duplicate_command_and_conflicting_payload(self):
         one = self.send()
