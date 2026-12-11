@@ -11,8 +11,14 @@ def template_fingerprint(template):
     return fingerprint(fields)
 
 
+def current_endpoint(lead, channel):
+    return frappe.db.get_value("UC Endpoint", {"lead": lead, "channel": channel,
+                               "mapping_status": ["!=", "Superseded"]}, "name", order_by="creation desc, name desc")
+
+
 def endpoint_for(lead, channel):
-    return frappe.db.get_value("UC Endpoint", {"lead": lead, "channel": channel, "mapping_status": "Verified"}, "name")
+    name = current_endpoint(lead, channel)
+    return name if name and frappe.db.get_value("UC Endpoint", name, "mapping_status") == "Verified" else None
 
 
 def has_contact_consent(endpoint_name):

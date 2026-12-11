@@ -4,6 +4,7 @@ import { Badge, Button, Icon, Select, Textarea, TextInput } from 'frappe-ui'
 import { call, date } from './api'
 import { leadDraft, workspaceContext } from './leadWorkspace'
 import WhatsAppTemplates from './WhatsAppTemplates.vue'
+import ChannelConsent from './ChannelConsent.vue'
 
 const props = defineProps({ visible: { type: Boolean, default: true } })
 const { detail, boot, sending, action, send, refreshTemplates } = inject(workspaceContext)
@@ -135,6 +136,7 @@ function submit() {
         <span v-if="endpoint?.reply_window_open" class="text-xs text-ink-gray-6">Closes {{ date(endpoint.reply_window_ends, true) }}</span>
       </div>
       <p v-if="problem" role="alert" class="text-sm text-red-800">{{ problem }}</p>
+      <ChannelConsent channel="WhatsApp" :endpoint="endpoint" />
     </header>
     <div ref="scroll" class="wa-conversation" aria-label="Message history">
       <Button v-if="before" class="mx-auto" variant="outline" :loading="loading" @click="load(true)">Load older</Button>
@@ -160,7 +162,6 @@ function submit() {
       </template>
     </div>
     <form class="dock-composer" @submit.prevent="submit">
-      <p v-if="endpoint?.blocked_reason" class="text-sm text-ink-gray-7">{{ endpoint.blocked_reason }}</p>
       <p v-if="draft.replyTo && !template" class="flex items-center justify-between gap-2 rounded-8 border-l-2 border-teal-600 bg-teal-50 p-2 text-sm"><span class="truncate">{{ draft.replyTo.content }}</span><Button type="button" icon="lucide-x" variant="ghost" aria-label="Remove quoted message" @click="draft.replyTo = null" /></p>
       <Select v-model="draft.template" aria-label="WhatsApp template" :options="[{ label: 'Choose approved template', value: '' }, ...templates.map(row => ({ label: row.title, value: row.name }))]" />
       <small v-if="template && fields.length" class="text-ink-gray-6">Variables filled from the applicant record{{ fields.includes('{first_name}') ? ' · First name' : '' }}{{ fields.includes('{programme}') ? ' · Programme' : '' }}</small>
@@ -172,7 +173,7 @@ function submit() {
         <Button v-for="reply in quickReplies" :key="reply" size="sm" variant="outline" type="button" @click="draft.reply = (draft.reply + (draft.reply ? ' ' : '') + reply).slice(0, 2000)">{{ reply }}</Button>
       </div>
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <Button variant="ghost" type="button" size="sm" @click="action('incoming')">Simulate applicant reply</Button>
+        <Button v-if="endpoint?.mapping_status === 'Verified'" variant="ghost" type="button" size="sm" @click="action('incoming')">Simulate applicant reply</Button>
         <Button variant="solid" icon-left="lucide-send" type="submit" :loading="sending" :disabled="!canSend">Queue WhatsApp</Button>
       </div>
       <WhatsAppTemplates v-if="boot.is_manager" @changed="refreshTemplates" />

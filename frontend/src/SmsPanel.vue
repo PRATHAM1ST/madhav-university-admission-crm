@@ -3,6 +3,7 @@ import { computed, inject, ref, watch } from 'vue'
 import { Badge, Button, Select } from 'frappe-ui'
 import { call, date, tone } from './api'
 import { leadDraft, workspaceContext } from './leadWorkspace'
+import ChannelConsent from './ChannelConsent.vue'
 
 const props = defineProps({ visible: { type: Boolean, default: true } })
 const { detail, boot, sending, action, send } = inject(workspaceContext)
@@ -55,7 +56,7 @@ const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: '
   <section class="dock-body h-full" aria-label="SMS messaging">
     <form class="grid gap-3 rounded-8 border border-outline-gray-2 bg-surface-gray-1 p-3" @submit.prevent="submit">
       <div class="flex flex-wrap justify-between gap-2"><div><h2 class="font-semibold">SMS composer</h2><p class="mt-1 text-sm text-ink-gray-6">To {{ endpoint?.phone_e164 || detail.lead.mobile_no || 'Unverified recipient' }}</p></div><Badge label="Exotel SMS" theme="blue" /></div>
-      <p v-if="endpoint?.blocked_reason" class="text-sm text-ink-gray-7">{{ endpoint.blocked_reason }}</p>
+      <ChannelConsent channel="SMS" :endpoint="endpoint" />
       <label class="grid gap-1 text-sm">Approved SMS template<Select v-model="draft.template" :options="[{ label: 'Choose a template', value: '' }, ...templates.map(row => ({ label: row.title, value: row.name }))]" /></label>
       <p v-if="problem" role="alert" class="text-sm text-red-800">{{ problem }}</p>
       <template v-if="preview">

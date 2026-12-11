@@ -5,7 +5,7 @@ import uuid
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime
-from university_communications import api, assignments, calls, campaigns, sms, whatsapp
+from university_communications import api, assignments, calls, campaigns, consent, sms, whatsapp
 from university_communications.dispatch import dispatch_intent, sweep
 from university_communications.events import apply_receipt, emit_dummy_receipt
 from university_communications.install import seed_configuration
@@ -28,6 +28,7 @@ class TestCommunications(FrappeTestCase):
         self.lead = api.create_lead("Test", "B.Tech", "+919999999999", source_key=self.prefix)["name"]
         self.created_leads.append(self.lead)
         for channel in ("WhatsApp", "SMS", "Voice"):
+            consent.verify_recipient(self.lead, consent.current_endpoint(self.lead, channel), "Fictional test recipient")
             api.record_consent(self.lead, channel, "Grant", "Synthetic test evidence")
         self.template = frappe.db.get_value("UC Template", {"template_revision_key": "campus-visit-en-v1"})
         # Keep queue publication isolated from deterministic test execution. SQL and
@@ -114,6 +115,24 @@ class TestCommunications(FrappeTestCase):
         self.assertEqual(dispatch_intent(timeout), "Unknown")
         with self.assertRaises(frappe.ValidationError):
             sms.retry(timeout)
+
+    def test_corrected_recipient_requires_fresh_verification_and_consent(self):
+        previous = consent.current_endpoint(self.lead, "WhatsApp")
+        queued = self.send()["name"]
+        with self.assertRaises(frappe.PermissionError):
+            consent.correct_recipient(self.lead, "WhatsApp", previous, "+919000000005", "Test correction")
+        frappe.set_user(self.users[2])
+        corrected = consent.correct_recipient(self.lead, "WhatsApp", previous, "+919000000005", "Test correction")["name"]
+        frappe.set_user(self.users[0])
+        self.assertEqual(frappe.db.get_value("UC Outbox", queued, "state"), "Suppressed")
+        with self.assertRaises(frappe.ValidationError):
+            api.record_consent(self.lead, "WhatsApp", "Grant", "Recorded permission")
+        consent.verify_recipient(self.lead, corrected, "Confirmed independently")
+        with self.assertRaises(frappe.ValidationError):
+            self.send(idempotency_key=self.prefix + "-without-grant")
+        api.record_consent(self.lead, "WhatsApp", "Grant", "Permission for this number", source="Fictional intake form")
+        self.assertEqual(self.send(idempotency_key=self.prefix + "-with-grant")["state"], "Queued")
+        self.assertEqual([row.phone_e164 for row in consent.history(self.lead, "WhatsApp")], ["+919000000005", "+919999999999"])
 
     def test_duplicate_command_and_conflicting_payload(self):
         one = self.send()

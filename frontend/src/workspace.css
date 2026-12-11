@@ -91,6 +91,10 @@ body { @apply bg-surface-base text-base text-ink-gray-9 antialiased; }
 .wa-bubble.incoming { @apply self-start bg-white; }
 .wa-bubble.outgoing { @apply self-end bg-teal-50; }
 .wa-bubble blockquote { @apply mb-2 border-l-2 border-teal-500 pl-2 text-xs text-ink-gray-7; }
+.channel-consent { @apply rounded-8 border border-outline-gray-2 bg-white px-2.5 py-2; overflow-wrap: anywhere; }
+.channel-consent-revoked { @apply border-red-200 bg-red-50 text-red-900; }
+.channel-consent dt { @apply font-medium; }
+.channel-consent dd { @apply mt-0.5; }
 @media (max-width: 1023px) { .workspace-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 767px) {
   .workspace-layout { grid-template-columns: minmax(0, 1fr); }

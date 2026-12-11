@@ -1,11 +1,10 @@
 """Lead-scoped views across outbound intents and inbound Meta messages."""
-from datetime import timedelta
 import json
 from string import Formatter
 
 import frappe
 from frappe.defaults import get_user_default, set_user_default
-from frappe.utils import get_datetime, now_datetime
+from frappe.utils import get_datetime
 
 from university_communications.api import checked_text
 from university_communications.permissions import require_lead, require_manager
@@ -153,12 +152,3 @@ def quoted_message(lead, key):
     if not result or not (result.provider_object_id or "").startswith("wamid."):
         frappe.throw("The message cannot be referenced in a provider reply.")
     return {"reply_to": result.provider_object_id, "quoted_message": (result.content or "")[:240]}
-
-
-def reply_window_ends(endpoint):
-    return get_datetime(endpoint.last_customer_message_at) + timedelta(hours=24) if endpoint.last_customer_message_at else None
-
-
-def reply_window_open(endpoint):
-    ends = reply_window_ends(endpoint)
-    return bool(ends and ends > now_datetime())

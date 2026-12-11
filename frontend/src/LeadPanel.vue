@@ -1,11 +1,11 @@
 <script setup>
 import { computed, inject, onUnmounted, ref } from 'vue'
-import { Badge, Button, Icon, Select } from 'frappe-ui'
+import { Button, Icon, Select } from 'frappe-ui'
 import SmsPanel from './SmsPanel.vue'
 import CallingPanel from './CallingPanel.vue'
 import ReferencePanel from './ReferencePanel.vue'
 import WhatsAppPanel from './WhatsAppPanel.vue'
-import { date, plain, tone } from './api'
+import { date, plain } from './api'
 import { workspaceContext } from './leadWorkspace'
 
 const props = defineProps({ params: Object, panel: String })
@@ -39,7 +39,6 @@ const activity = computed(() => [
         <label class="grid gap-1 text-sm">Priority<Select :model-value="lead.uc_priority" :options="['Normal', 'High']" @update:model-value="priority => update({ priority })" /></label>
         <div class="flex flex-wrap items-center justify-between gap-2"><div><div class="text-sm text-ink-gray-6">Assigned to</div>{{ lead.assigned_name || lead.lead_owner || 'Unassigned' }}</div><Button v-if="boot.is_manager" variant="ghost" @click="action('reassign')">Reassign</Button></div>
         <a class="flex items-center gap-2 text-sm hover:underline" :href="`/app/crm-lead/${lead.name}`"><Icon name="lucide-external-link" class="size-4" /> Open in Frappe</a>
-        <details><summary class="cursor-pointer text-sm font-medium">Contact permissions</summary><div v-for="ep in detail.endpoints" :key="ep.name" class="mt-2 flex flex-wrap items-center justify-between gap-2"><span>{{ ep.channel }}</span><Badge :label="ep.blocked_reason ? 'Paused' : 'Allowed'" :theme="ep.blocked_reason ? 'amber' : 'green'" /><Button size="sm" variant="ghost" @click="action('consent', ep)">{{ ep.has_consent ? 'Revoke' : 'Record' }}</Button></div></details>
       </div>
     </template>
     <template v-else-if="id === 'activity'">

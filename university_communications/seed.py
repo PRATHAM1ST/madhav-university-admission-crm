@@ -103,9 +103,9 @@ def seed_demo():
             continue
         status = frappe.db.get_value("CRM Lead Status", {"lead_status": "New"}) or frappe.db.get_value("CRM Lead Status", {}, "name")
         doc = frappe.get_doc({"doctype": "CRM Lead", "first_name": first, "last_name": last, "email": first.lower() + "@example.test", "mobile_no": "+9100000000" + str(i).zfill(2), "lead_owner": "counsellor@example.test" if i < 10 else "counsellor.two@example.test", "status": status, "uc_programme": programme, "uc_cycle": "2027–28", "uc_city": city, "uc_stage": stage, "uc_priority": priority, "uc_source_label": source, "uc_source_key": key, "uc_is_demo": 1, "uc_next_follow_up": now_datetime() + timedelta(hours=i - 2) if i < 5 else None}).insert(ignore_permissions=True)
-        create_endpoints(doc)
+        create_endpoints(doc, verified_fixture=True)
         for channel in ("WhatsApp", "SMS", "Voice"):
-            record_consent(doc.name, channel, "Grant", "Fictional demonstration consent. Not evidence for contacting a real person.", "seed:" + key + ":" + channel)
+            record_consent(doc.name, channel, "Grant", "Fictional demonstration consent. Not evidence for contacting a real person.", "seed:" + key + ":" + channel, source="Demo enrolment")
         if i == 9:
             record_consent(doc.name, "WhatsApp", "Revoke", "Fictional applicant requested no further messages.", "seed-revoke:" + key)
         if i in (0, 2, 4):

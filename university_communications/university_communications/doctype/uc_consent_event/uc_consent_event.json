@@ -11,6 +11,7 @@
     "channel",
     "purpose",
     "action",
+    "consent_source",
     "evidence",
     "occurred_at",
     "recorded_by"
@@ -57,6 +58,11 @@
       "fieldtype": "Select",
       "options": "Grant\nRevoke",
       "reqd": 1
+    },
+    {
+      "fieldname": "consent_source",
+      "label": "Consent Source",
+      "fieldtype": "Data"
     },
     {
       "fieldname": "evidence",

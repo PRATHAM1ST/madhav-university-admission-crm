@@ -8,7 +8,7 @@ import frappe
 from frappe.utils import cint, get_datetime, now_datetime
 from university_communications.domain import CHANNELS, SCENARIOS, STAGES, VOICE_SCENARIOS, fingerprint, normalize_phone, render_template, sms_segments
 from university_communications.permissions import require_staff, require_manager, require_lead, is_manager
-from university_communications.policy import audit, eligibility, endpoint_for, has_contact_consent, template_fingerprint
+from university_communications.policy import audit, current_endpoint, eligibility, endpoint_for, template_fingerprint
 
 LEAD_FIELDS = ["name", "first_name", "last_name", "lead_name", "email", "mobile_no", "lead_owner", "status", "uc_programme", "uc_cycle", "uc_city", "uc_stage", "uc_priority", "uc_next_follow_up", "uc_source_label", "uc_is_demo", "modified"]
 
@@ -97,15 +97,10 @@ def overview():
 
 @frappe.whitelist()
 def lead_detail(name):
-    from university_communications.whatsapp import reply_window_ends, reply_window_open
+    from university_communications.consent import summaries
 
     doc = require_lead(name)
-    endpoints = frappe.get_list("UC Endpoint", filters={"lead": name}, fields=["name", "channel", "mapping_status", "last_customer_message_at"], limit_page_length=20)
-    for endpoint in endpoints:
-        endpoint["blocked_reason"] = eligibility(endpoint.name, actor=frappe.session.user, operation="Call")
-        endpoint["has_consent"] = has_contact_consent(endpoint.name)
-        endpoint["reply_window_open"] = reply_window_open(endpoint)
-        endpoint["reply_window_ends"] = reply_window_ends(endpoint)
+    endpoints = summaries(name)
     lead = {k: doc.get(k) for k in LEAD_FIELDS}
     lead["assigned_name"] = frappe.db.get_value("User", doc.lead_owner, "full_name") if doc.lead_owner else None
     return {"lead": lead, "endpoints": endpoints, "outbox": frappe.get_list("UC Outbox", filters={"lead": name}, fields=["name", "channel", "content", "state", "reason", "creation", "crm_call_log", "scenario", "sms_segments"], order_by="creation desc", limit_page_length=100), "incoming": frappe.get_list("UC Provider Event", filters={"lead": name, "event_type": "Incoming"}, fields=["name", "channel", "content", "creation"], order_by="creation desc", limit_page_length=100), "notes": frappe.get_all("Comment", filters={"reference_doctype": "CRM Lead", "reference_name": name, "comment_type": "Comment"}, fields=["name", "content", "creation", "comment_by"], order_by="creation desc", limit=50), "tasks": frappe.get_all("ToDo", filters={"reference_type": "CRM Lead", "reference_name": name, "status": "Open", "uc_follow_up": 1}, fields=["name", "description", "date", "uc_due_at", "allocated_to", "status"], order_by="uc_due_at asc", limit=100)}
@@ -135,12 +130,17 @@ def create_lead(first_name, programme, phone, last_name="", email="", city="", c
     return {"name": doc.name, "existing": False}
 
 
-def create_endpoints(lead):
+def create_endpoints(lead, *, verified_fixture=False):
     for channel in CHANNELS:
         account = frappe.db.get_value("UC Provider Account", {"account_key": "dummy-" + channel.lower()})
         key = fingerprint({"lead": lead.name, "account": account, "identity": lead.mobile_no})
         if not frappe.db.exists("UC Endpoint", {"identity_key": key}):
-            frappe.get_doc({"doctype": "UC Endpoint", "identity_key": key, "lead": lead.name, "provider_account": account, "channel": channel, "identity_type": "E164", "external_identity": lead.mobile_no, "phone_e164": lead.mobile_no, "mapping_status": "Verified"}).insert(ignore_permissions=True)
+            fixture = verified_fixture and lead.uc_is_demo
+            frappe.get_doc({"doctype": "UC Endpoint", "identity_key": key, "lead": lead.name, "provider_account": account, "channel": channel, "identity_type": "E164", "external_identity": lead.mobile_no, "phone_e164": lead.mobile_no,
+                            "mapping_status": "Verified" if fixture else "Review",
+                            "verification_evidence": "Fictional demo fixture" if fixture else None,
+                            "verified_at": now_datetime() if fixture else None,
+                            "verified_by": frappe.session.user if fixture else None}).insert(ignore_permissions=True)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -207,22 +207,26 @@ def complete_task(name):
 
 
 @frappe.whitelist(methods=["POST"])
-def record_consent(lead, channel, action, evidence, event_key=None):
+def record_consent(lead, channel, action, evidence, event_key=None, source="Recorded evidence", recipient=None):
     require_lead(lead, write=True)
     if channel not in CHANNELS or action not in ("Grant", "Revoke"):
         frappe.throw("Choose a valid channel and consent action.")
     evidence = checked_text(evidence, "Consent evidence", 1000)
-    endpoint = endpoint_for(lead, channel)
-    if not endpoint:
-        frappe.throw("A verified recipient is required.")
+    source = checked_text(source, "Consent source", 140)
+    endpoint = current_endpoint(lead, channel)
+    if not endpoint or (recipient and endpoint != recipient):
+        frappe.throw("Open the current recipient before changing consent.")
     lock("UC Endpoint", endpoint)
+    mapping = frappe.db.get_value("UC Endpoint", endpoint, "mapping_status", for_update=True)
+    if mapping == "Superseded" or (action == "Grant" and mapping != "Verified"):
+        frappe.throw("Verify the current recipient before granting consent.")
     key = checked_text(event_key or str(uuid.uuid4()), "Evidence key", 100)
-    existing = frappe.db.get_value("UC Consent Event", {"evidence_key": key}, ["name", "lead", "channel", "action", "evidence"], as_dict=True)
+    existing = frappe.db.get_value("UC Consent Event", {"evidence_key": key}, ["name", "lead", "channel", "action", "evidence", "endpoint", "consent_source"], as_dict=True)
     if existing:
-        if (existing.lead, existing.channel, existing.action, existing.evidence) != (lead, channel, action, evidence):
+        if (existing.lead, existing.channel, existing.action, existing.evidence, existing.endpoint, existing.consent_source or "Recorded evidence") != (lead, channel, action, evidence, endpoint, source):
             frappe.throw("This evidence key already belongs to a different consent event.")
         return {"name": existing.name}
-    event = frappe.get_doc({"doctype": "UC Consent Event", "evidence_key": key, "lead": lead, "endpoint": endpoint, "channel": channel, "action": action, "evidence": evidence, "occurred_at": now_datetime(), "recorded_by": frappe.session.user}).insert(ignore_permissions=True)
+    event = frappe.get_doc({"doctype": "UC Consent Event", "evidence_key": key, "lead": lead, "endpoint": endpoint, "channel": channel, "action": action, "evidence": evidence, "consent_source": source, "occurred_at": now_datetime(), "recorded_by": frappe.session.user}).insert(ignore_permissions=True)
     key = fingerprint({"endpoint": endpoint, "purpose": "Admissions updates"})
     suppression = frappe.db.get_value("UC Suppression", {"scope_key": key})
     if suppression:
@@ -349,7 +353,7 @@ def simulate_incoming(lead, content, event_key=None):
     frappe.db.set_value("UC Endpoint", endpoint, "last_customer_message_at", now)
     # A reply does not grant or restore consent. An explicit stop revokes it.
     if content.strip().casefold() in {"stop", "unsubscribe", "opt out"}:
-        record_consent(lead, "WhatsApp", "Revoke", "Simulated inbound opt-out: " + content, "inbound-" + doc.name)
+        record_consent(lead, "WhatsApp", "Revoke", "Simulated inbound opt-out: " + content, "inbound-" + doc.name, source="WhatsApp opt-out", recipient=endpoint)
     return {"name": doc.name}
 
 

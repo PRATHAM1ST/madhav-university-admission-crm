@@ -3,9 +3,9 @@
 ## Implementation checklist
 
 - [x] Audit the installed stack, existing data flow, permissions and tests.
-- [ ] Add provider contracts and verify the mock-only boundary.
-- [ ] Add a per-user Dockview workspace and narrow-screen tabs.
-- [ ] Build independent WhatsApp, Exotel voice and SMS experiences.
+- [x] Add provider contracts and verify the mock-only boundary.
+- [x] Add a per-user Dockview workspace and narrow-screen tabs.
+- [x] Build independent WhatsApp, Exotel voice and SMS experiences.
 - [ ] Place recipient verification and consent history in each channel.
 - [ ] Add a unified, deterministic applicant activity timeline.
 - [ ] Verify the mounted Docker site, frontend, provider fixtures and browser workflows.

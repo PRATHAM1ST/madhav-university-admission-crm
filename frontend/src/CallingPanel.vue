@@ -1,6 +1,7 @@
 <script setup>
 import { computed, inject, ref } from 'vue'
-import { Alert, Badge, Button, Icon } from 'frappe-ui'
+import { Badge, Button, Icon } from 'frappe-ui'
+import ChannelConsent from './ChannelConsent.vue'
 import { callDuration, date, tone } from './api'
 import { workspaceContext } from './leadWorkspace'
 
@@ -19,7 +20,7 @@ const history = computed(() => detail.value.calls.items.filter(row => !missedOnl
       </div>
       <div class="flex flex-wrap justify-between gap-2 text-sm text-ink-gray-7"><span>{{ boot.full_name }}</span><span>Exotel voice simulator</span></div>
     </div>
-    <Alert v-if="voice?.blocked_reason" :title="voice.blocked_reason" theme="amber" />
+    <ChannelConsent channel="Voice" :endpoint="voice" />
     <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
       <h2 class="text-lg font-semibold">Call history</h2>
       <Button variant="outline" size="sm" :aria-pressed="missedOnly" @click="missedOnly = !missedOnly">{{ missedOnly ? 'Show all calls' : 'Missed calls' }}</Button>

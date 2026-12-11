@@ -290,10 +290,18 @@ async function leadAction(action, target) {
     ], 'Save reply', values => mutate('simulate_incoming', { lead, ...values, event_key }, 'Incoming reply saved'))
     if (action === 'consent') {
       const revoke = target.has_consent
-      openDialog(revoke ? `Revoke ${target.channel} consent` : `Record ${target.channel} consent`, revoke ? 'Queued requests for this channel will be suppressed.' : 'Record the permission evidence for admissions updates.', [
+      openDialog(revoke ? `Revoke ${target.channel} consent` : `Record ${target.channel} consent`, revoke ? 'Queued requests for this channel will be suppressed.' : 'Record the applicant’s permission for admissions updates to this verified recipient.', [
+        { key: 'source', label: 'Consent source', required: true, maxlength: 140 },
         { key: 'evidence', label: 'Evidence', type: 'textarea', required: true, maxlength: 1000 },
-      ], 'Save consent evidence', values => mutate('record_consent', { lead, channel: target.channel, action: revoke ? 'Revoke' : 'Grant', ...values, event_key }, 'Consent evidence saved'))
+      ], 'Save consent evidence', values => mutate('record_consent', { lead, channel: target.channel, recipient: target.name, action: revoke ? 'Revoke' : 'Grant', ...values, event_key }, 'Consent evidence saved'))
     }
+    if (action === 'verify_recipient') openDialog('Verify recipient', `Record how you confirmed ${target.phone_e164} belongs to the expected recipient.`, [
+      { key: 'evidence', label: 'Verification evidence', type: 'textarea', required: true, maxlength: 1000 },
+    ], 'Verify recipient', values => mutate('consent.verify_recipient', { lead, endpoint: target.name, ...values }, 'Recipient verified'))
+    if (action === 'correct_recipient') openDialog('Correct channel recipient', 'Verify the new number and record consent before contacting it.', [
+      { key: 'phone', label: 'New phone number', type: 'tel', required: true },
+      { key: 'evidence', label: 'Correction reason', type: 'textarea', required: true, maxlength: 1000 },
+    ], 'Save recipient', values => mutate('consent.correct_recipient', { lead, channel: target.channel, endpoint: target.name, ...values }, 'Recipient updated'))
     if (action === 'receipt') openDialog('Resolve simulated timeout', 'This applies a dummy receipt to the original request.', [
       { key: 'status', label: 'Simulated result', type: 'select', value: 'Failed', options: [target.channel === 'Voice' ? 'Completed' : 'Delivered', 'Failed'] },
     ], 'Save receipt', values => mutate('simulate_receipt', { name: target.name, ...values, event_key }, 'Simulated receipt saved'))
