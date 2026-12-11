@@ -9,12 +9,13 @@ import { layouts, panelTitles, workspaceContext } from './leadWorkspace'
 
 defineOptions({ components: { LeadPanel } })
 const props = defineProps({ data: Object, boot: Object, sending: Boolean })
-const emit = defineEmits(['action', 'update', 'send', 'refresh'])
+const emit = defineEmits(['action', 'update', 'send', 'refresh', 'templates'])
 const lead = computed(() => props.data.lead)
 provide(workspaceContext, {
   detail: toRef(props, 'data'), boot: toRef(props, 'boot'), sending: toRef(props, 'sending'),
   action: (...args) => emit('action', ...args), update: values => emit('update', values),
   send: (...args) => emit('send', ...args), refresh: () => emit('refresh', lead.value.name),
+  refreshTemplates: () => emit('templates'),
 })
 const presets = [
   { label: 'Default admissions', value: 'default' }, { label: 'Calling focused', value: 'calling' },

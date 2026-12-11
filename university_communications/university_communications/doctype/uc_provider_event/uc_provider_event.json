@@ -13,6 +13,7 @@
     "event_type",
     "normalized_status",
     "content",
+    "provider_object_id",
     "payload_hash",
     "occurred_at",
     "processing_state",
@@ -70,6 +71,11 @@
       "fieldname": "content",
       "label": "Content",
       "fieldtype": "Text"
+    },
+    {
+      "fieldname": "provider_object_id",
+      "label": "Provider Object Id",
+      "fieldtype": "Data"
     },
     {
       "fieldname": "payload_hash",

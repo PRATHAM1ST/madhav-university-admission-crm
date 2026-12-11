@@ -21,6 +21,7 @@ override_whitelisted_methods = {
 }
 doc_events = {
     "CRM Exotel Settings": {"before_validate": "university_communications.native.validate_exotel_settings"},
+    "UC Template": {"validate": "university_communications.whatsapp.reset_changed_template"},
     "CRM Lead": {
         "validate": "university_communications.permissions.validate_lead",
         "on_update": "university_communications.performance.track_lead",

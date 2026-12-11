@@ -83,6 +83,14 @@ body { @apply bg-surface-base text-base text-ink-gray-9 antialiased; }
 .dock-mobile-tabs button { @apply shrink-0 rounded-8 px-3 py-2 text-sm; }
 .dock-mobile-tabs button[aria-pressed="true"] { @apply bg-teal-50 font-medium text-teal-900; }
 .dock-mobile-content { min-height: 490px; height: calc(100dvh - 250px); }
+.wa-panel { @apply flex h-full min-h-0 min-w-0 flex-col; }
+.wa-header { @apply grid gap-2 border-b border-teal-100 bg-white px-3 py-2; }
+.wa-conversation { @apply flex min-h-0 flex-1 flex-col gap-2 overflow-auto px-3 py-2; background: #f2f6f4; }
+.wa-day { @apply mx-auto rounded-full bg-white px-2.5 py-1 text-xs text-ink-gray-6; }
+.wa-bubble { @apply rounded-8 px-3 py-2 text-sm; width: fit-content; max-width: min(90%, 35rem); overflow-wrap: anywhere; }
+.wa-bubble.incoming { @apply self-start bg-white; }
+.wa-bubble.outgoing { @apply self-end bg-teal-50; }
+.wa-bubble blockquote { @apply mb-2 border-l-2 border-teal-500 pl-2 text-xs text-ink-gray-7; }
 @media (max-width: 1023px) { .workspace-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 767px) {
   .workspace-layout { grid-template-columns: minmax(0, 1fr); }

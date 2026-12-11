@@ -35,7 +35,16 @@ def public_intent(doc):
 @frappe.whitelist()
 def bootstrap():
     require_staff()
-    return {"user": frappe.session.user, "full_name": frappe.db.get_value("User", frappe.session.user, "full_name"), "is_manager": is_manager(), "mode": "Dummy", "stages": STAGES, "site_timezone": frappe.db.get_single_value("System Settings", "time_zone"), "templates": frappe.get_list("UC Template", filters={"approval_status": "Approved"}, fields=["name", "title", "channel", "body"], limit_page_length=100), "programmes": sorted({x.uc_programme for x in frappe.get_list("CRM Lead", fields=["uc_programme"], limit_page_length=1000) if x.uc_programme})}
+    return {"user": frappe.session.user, "full_name": frappe.db.get_value("User", frappe.session.user, "full_name"), "is_manager": is_manager(), "mode": "Dummy", "stages": STAGES, "site_timezone": frappe.db.get_single_value("System Settings", "time_zone"), "templates": approved_templates(), "programmes": sorted({x.uc_programme for x in frappe.get_list("CRM Lead", fields=["uc_programme"], limit_page_length=1000) if x.uc_programme})}
+
+
+@frappe.whitelist()
+def approved_templates():
+    require_staff()
+    return frappe.get_list("UC Template", filters={"approval_status": "Approved"},
+                           fields=["name", "title", "channel", "body", "language", "header_text", "footer_text",
+                                   "category", "quick_reply_buttons", "dlt_header", "dlt_pe_id", "dlt_content_id"],
+                           order_by="title asc, name asc", limit_page_length=200)
 
 
 @frappe.whitelist()
@@ -77,12 +86,15 @@ def overview():
 
 @frappe.whitelist()
 def lead_detail(name):
+    from university_communications.whatsapp import reply_window_ends, reply_window_open
+
     doc = require_lead(name)
     endpoints = frappe.get_list("UC Endpoint", filters={"lead": name}, fields=["name", "channel", "mapping_status", "last_customer_message_at"], limit_page_length=20)
     for endpoint in endpoints:
         endpoint["blocked_reason"] = eligibility(endpoint.name, actor=frappe.session.user, operation="Call")
         endpoint["has_consent"] = has_contact_consent(endpoint.name)
-        endpoint["reply_window_open"] = bool(endpoint.last_customer_message_at and get_datetime(endpoint.last_customer_message_at) + timedelta(hours=24) > now_datetime())
+        endpoint["reply_window_open"] = reply_window_open(endpoint)
+        endpoint["reply_window_ends"] = reply_window_ends(endpoint)
     lead = {k: doc.get(k) for k in LEAD_FIELDS}
     lead["assigned_name"] = frappe.db.get_value("User", doc.lead_owner, "full_name") if doc.lead_owner else None
     return {"lead": lead, "endpoints": endpoints, "outbox": frappe.get_list("UC Outbox", filters={"lead": name}, fields=["name", "channel", "content", "state", "reason", "creation", "crm_call_log", "scenario", "sms_segments"], order_by="creation desc", limit_page_length=100), "incoming": frappe.get_list("UC Provider Event", filters={"lead": name, "event_type": "Incoming"}, fields=["name", "channel", "content", "creation"], order_by="creation desc", limit_page_length=100), "notes": frappe.get_all("Comment", filters={"reference_doctype": "CRM Lead", "reference_name": name, "comment_type": "Comment"}, fields=["name", "content", "creation", "comment_by"], order_by="creation desc", limit=50), "tasks": frappe.get_all("ToDo", filters={"reference_type": "CRM Lead", "reference_name": name, "status": "Open", "uc_follow_up": 1}, fields=["name", "description", "date", "uc_due_at", "allocated_to", "status"], order_by="uc_due_at asc", limit=100)}
@@ -213,12 +225,12 @@ def record_consent(lead, channel, action, evidence, event_key=None):
 
 
 @frappe.whitelist(methods=["POST"])
-def send_message(lead, channel, idempotency_key, template=None, content="", operation="Template", scenario="Success"):
+def send_message(lead, channel, idempotency_key, template=None, content="", operation="Template", scenario="Success", reply_to=None):
     require_lead(lead, write=True)
-    return queue_intent(lead, channel, idempotency_key, template=template, content=content, operation=operation, scenario=scenario)
+    return queue_intent(lead, channel, idempotency_key, template=template, content=content, operation=operation, scenario=scenario, reply_to=reply_to)
 
 
-def queue_intent(lead, channel, idempotency_key, *, template=None, content="", operation="Template", scenario="Success", campaign=None, actor=None, reference_resource=None, reference_version=None):
+def queue_intent(lead, channel, idempotency_key, *, template=None, content="", operation="Template", scenario="Success", campaign=None, actor=None, reference_resource=None, reference_version=None, reply_to=None):
     actor = actor or frappe.session.user
     scenarios = VOICE_SCENARIOS if channel == "Voice" else SCENARIOS
     if channel not in CHANNELS or scenario not in scenarios or operation not in ("Template", "Reply", "Call"):
@@ -231,6 +243,10 @@ def queue_intent(lead, channel, idempotency_key, *, template=None, content="", o
     payload = {"lead": lead, "channel": channel, "template": template or None, "content": content or "", "operation": operation, "scenario": scenario, "campaign": campaign}
     if reference_resource:
         payload.update({"reference_resource": reference_resource, "reference_version": reference_version})
+    if reply_to:
+        if channel != "WhatsApp" or operation != "Reply":
+            frappe.throw("Quoted replies are available only for WhatsApp replies.")
+        payload["reply_to"] = checked_text(reply_to, "Quoted message", 160)
     payload_hash = fingerprint(payload)
     endpoint = endpoint_for(lead, channel)
     if not endpoint:
@@ -260,6 +276,9 @@ def queue_intent(lead, channel, idempotency_key, *, template=None, content="", o
         variables = {k: values[k] for k in names}
     elif operation == "Reply":
         content = checked_text(content, "Message", 2000)
+        if reply_to:
+            from university_communications.whatsapp import quoted_message
+            variables = quoted_message(lead, payload["reply_to"])
     else:
         content = "Simulated counsellor call"
     ep = frappe.get_doc("UC Endpoint", endpoint)
@@ -293,6 +312,8 @@ def simulate_receipt(name, status, event_key=None):
 
 @frappe.whitelist(methods=["POST"])
 def simulate_incoming(lead, content, event_key=None):
+    from university_communications.providers import meta_envelope, meta_signature, read_meta_event
+
     require_lead(lead, write=True)
     endpoint = endpoint_for(lead, "WhatsApp")
     if not endpoint:
@@ -309,8 +330,14 @@ def simulate_incoming(lead, content, event_key=None):
         if old.payload_hash != digest:
             frappe.throw("Event key reused with different content.")
         return {"name": old.name}
-    doc = frappe.get_doc({"doctype": "UC Provider Event", "event_key": key, "lead": lead, "provider_account": ep.provider_account, "channel": "WhatsApp", "event_type": "Incoming", "content": content, "payload_hash": digest, "occurred_at": now_datetime(), "processing_state": "Processed"}).insert(ignore_permissions=True)
-    frappe.db.set_value("UC Endpoint", endpoint, "last_customer_message_at", now_datetime())
+    now = now_datetime()
+    sender = ep.phone_e164.lstrip("+")
+    body = json.dumps(meta_envelope(messages=[{"from": sender, "id": "wamid." + key, "timestamp": str(int(now.timestamp())), "type": "text", "text": {"body": content}}])).encode()
+    message, = read_meta_event(body, meta_signature(body))["messages"]
+    if message["from"] != sender:
+        frappe.throw("The incoming fixture does not match this recipient.")
+    doc = frappe.get_doc({"doctype": "UC Provider Event", "event_key": key, "lead": lead, "provider_account": ep.provider_account, "channel": "WhatsApp", "event_type": "Incoming", "content": message["text"]["body"], "provider_object_id": message["id"], "payload_hash": digest, "occurred_at": now, "processing_state": "Processed"}).insert(ignore_permissions=True)
+    frappe.db.set_value("UC Endpoint", endpoint, "last_customer_message_at", now)
     # A reply does not grant or restore consent. An explicit stop revokes it.
     if content.strip().casefold() in {"stop", "unsubscribe", "opt out"}:
         record_consent(lead, "WhatsApp", "Revoke", "Simulated inbound opt-out: " + content, "inbound-" + doc.name)

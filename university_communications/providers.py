@@ -12,6 +12,7 @@ from university_communications.exotel import Request, normalize_receipt, receipt
 PHONE_ID = "100000000000001"
 META_VERSION = "v23.0"
 META_PATH = f"/{META_VERSION}/{PHONE_ID}/messages"
+TEMPLATE_PATH = f"/{META_VERSION}/100000000000002/message_templates"
 EXOTEL_SID = "fictional-university"
 ORIGINS = {
     "WhatsApp": "https://meta.admissions.invalid",
@@ -46,8 +47,13 @@ def meta_request(correlation, recipient, content, *, template=None, variables=No
             "name": template["template_revision_key"].replace("-", "_"),
             "language": {"code": template.get("language") or "en"},
         }
-        if parameters:
-            details["components"] = [{"type": "body", "parameters": parameters}]
+        components = [{"type": "body", "parameters": parameters}] if parameters else []
+        buttons = [line.strip() for line in (template.get("quick_reply_buttons") or "").splitlines() if line.strip()]
+        for index, _ in enumerate(buttons):
+            components.append({"type": "button", "sub_type": "quick_reply", "index": str(index),
+                               "parameters": [{"type": "payload", "payload": f"{correlation}:{index}"}]})
+        if components:
+            details["components"] = components
         fields.update(type="template", template=details)
     else:
         fields.update(type="text", text={"body": content})
@@ -66,6 +72,18 @@ def meta_envelope(**data):
             "messaging_product": "whatsapp", "metadata": {"phone_number_id": PHONE_ID}, **data,
         }}],
     }]}
+
+
+def meta_template_fixture(method, authorization, path, definition, decision="PENDING"):
+    if authorization != f"Bearer {META_TOKEN}" or path != TEMPLATE_PATH or method not in ("POST", "GET"):
+        raise ValueError("Invalid Meta template fixture request.")
+    name = definition["name"]
+    category = definition["category"]
+    if not re.fullmatch(r"[a-z0-9_]{1,128}", name) or category not in ("UTILITY", "MARKETING"):
+        raise ValueError("Invalid Meta template name or category.")
+    identifier = str(int(hashlib.sha256(f"{name}:{definition['language']}".encode()).hexdigest()[:13], 16))
+    row = {"id": identifier, "status": "PENDING" if method == "POST" else decision, "category": category}
+    return row if method == "POST" else {"data": [{**row, **definition}]}
 
 
 def read_meta_event(body, signature):

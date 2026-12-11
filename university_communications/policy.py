@@ -6,7 +6,9 @@ from university_communications.permissions import can_access_lead
 
 
 def template_fingerprint(template):
-    return fingerprint({k: template.get(k) for k in ("name", "body", "revision", "provider_account", "channel", "language", "purpose", "dlt_pe_id", "dlt_header", "dlt_content_id")})
+    fields = {k: template.get(k) for k in ("name", "body", "revision", "provider_account", "channel", "language", "purpose", "dlt_pe_id", "dlt_header", "dlt_content_id")}
+    fields.update({k: template.get(k) for k in ("header_text", "footer_text", "quick_reply_buttons") if template.get(k)})
+    return fingerprint(fields)
 
 
 def endpoint_for(lead, channel):

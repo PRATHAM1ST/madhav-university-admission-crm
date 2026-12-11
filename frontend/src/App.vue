@@ -178,6 +178,11 @@ function refreshCommunication(lead) {
   if (lead === leadId.value) followReceipt(lead)
 }
 
+async function refreshTemplates() {
+  try { boot.value.templates = await call('approved_templates') }
+  catch (err) { notify(err.message, 'red') }
+}
+
 function inboundCall() {
   const event_key = crypto.randomUUID()
   openDialog('Simulate inbound routing', 'Use a demo applicant’s phone number to test who receives the call. Shared or unknown numbers route to the admissions desk.', [
@@ -354,7 +359,7 @@ const workflow = [
             <ReferencePanel :manager="boot.is_manager" :revision="referenceRevision" />
           </div>
           <div v-else-if="busy && !data && page !== 'workflow'" class="grid place-items-center py-24"><Spinner class="size-5" /></div>
-          <LeadDetail v-else-if="page === 'lead' && data" :key="leadId" :data="data" :boot="boot" :sending="sending" @action="leadAction" @send="sendMessage" @refresh="refreshCommunication" @update="values => simpleAction('update_lead', { name: leadId, ...values }, 'Enquiry updated')" />
+          <LeadDetail v-else-if="page === 'lead' && data" :key="leadId" :data="data" :boot="boot" :sending="sending" @action="leadAction" @send="sendMessage" @refresh="refreshCommunication" @templates="refreshTemplates" @update="values => simpleAction('update_lead', { name: leadId, ...values }, 'Enquiry updated')" />
           <div v-else-if="(page === 'leads' || page === 'followups') && data" class="mx-auto flex max-w-screen-xl flex-col gap-5">
             <header class="flex flex-wrap items-start justify-between gap-3"><div><h1 class="text-2xl font-semibold">{{ page === 'leads' ? 'Admissions leads' : 'Scheduled follow-ups' }}</h1><p class="mt-1.5 text-base text-ink-gray-6">{{ page === 'leads' ? (boot.is_manager ? 'Manage enquiries across your admissions team.' : 'Manage enquiries assigned to you.') : 'Open follow-ups in due order. All times are in IST.' }}</p></div><Button v-if="page === 'leads'" variant="solid" icon-left="lucide-plus" @click="newLead">New lead</Button></header>
             <div v-if="data.stats" class="grid grid-cols-2 overflow-hidden rounded-8 border border-outline-gray-2 md:grid-cols-4" aria-label="Admissions overview">

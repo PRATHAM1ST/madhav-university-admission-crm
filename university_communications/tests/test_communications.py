@@ -5,7 +5,7 @@ import uuid
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime
-from university_communications import api, assignments, calls, campaigns
+from university_communications import api, assignments, calls, campaigns, whatsapp
 from university_communications.dispatch import dispatch_intent, sweep
 from university_communications.events import apply_receipt, emit_dummy_receipt
 from university_communications.install import seed_configuration
@@ -60,6 +60,43 @@ class TestCommunications(FrappeTestCase):
         args = dict(lead=self.lead, channel="WhatsApp", idempotency_key=self.prefix, template=self.template)
         args.update(kwargs)
         return api.send_message(**args)
+
+    def test_whatsapp_signed_inbound_and_quoted_reply_are_lead_scoped(self):
+        incoming = api.simulate_incoming(self.lead, "Please send the checklist", self.prefix)
+        self.assertEqual(incoming, api.simulate_incoming(self.lead, "Please send the checklist", self.prefix))
+        result = whatsapp.conversation(self.lead, query="checklist")
+        self.assertEqual(result["unread"], 1)
+        item, = result["items"]
+        self.assertTrue(item.provider_id.startswith("wamid."))
+        whatsapp.mark_read(self.lead, item.name)
+        reply = self.send(template=None, operation="Reply", content="Here is your checklist.", reply_to=item.item_key)
+        self.assertEqual(dispatch_intent(reply["name"]), "Accepted")
+        emit_dummy_receipt(reply["name"])
+        result = whatsapp.conversation(self.lead)
+        self.assertEqual(result["unread"], 0)
+        self.assertEqual(result["items"][-1].quoted_message, "Please send the checklist")
+        self.assertEqual(result["items"][-1].state, "Delivered")
+        frappe.set_user(self.users[1])
+        with self.assertRaises(frappe.PermissionError):
+            whatsapp.conversation(self.lead)
+
+    def test_whatsapp_provider_review_requires_manager_and_pending_revision(self):
+        with self.assertRaises(frappe.PermissionError):
+            whatsapp.review_template(self.template)
+        frappe.set_user(self.users[2])
+        doc = frappe.get_doc("UC Template", self.template)
+        original = {key: doc.get(key) for key in ("provider_template_id", "provider_status", "approval_status")}
+        try:
+            self.assertEqual(whatsapp.review_template(doc.name)["status"], "PENDING")
+            self.assertEqual(whatsapp.review_template(doc.name, "Rejected")["status"], "REJECTED")
+            self.assertEqual(frappe.db.get_value("UC Template", doc.name, "approval_status"), "Rejected")
+            with self.assertRaises(frappe.ValidationError):
+                whatsapp.review_template(doc.name, "Approved")
+            whatsapp.review_template(doc.name)
+            self.assertEqual(whatsapp.review_template(doc.name, "Approved")["status"], "APPROVED")
+        finally:
+            frappe.db.set_value("UC Template", doc.name, original)
+            frappe.db.delete("UC Access Audit", {"target_name": doc.name, "action": "WhatsApp template reviewed"})
 
     def test_duplicate_command_and_conflicting_payload(self):
         one = self.send()

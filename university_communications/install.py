@@ -55,6 +55,7 @@ def after_migrate():
         ("UC Personal Reference Note", ["owner", "archived"]),
     ]:
         frappe.db.add_index(dt, columns)
+    seed_configuration()
 
 
 def seed_configuration():
@@ -66,7 +67,16 @@ def seed_configuration():
         ("campus-visit-en-v1", "Campus visit invitation", "WhatsApp", "Hello {first_name}, we would love to show you our campus. Reply with a convenient day to explore {programme}."),
         ("application-checklist-en-v1", "Application checklist", "WhatsApp", "Hi {first_name}, your next step for {programme} is to complete your application and upload your academic documents. We are here to help."),
         ("programme-resource-reply-en-v1", "Invite a reply for programme information", "WhatsApp", "Hi {first_name}, please reply here when you’re ready and we can share the programme information you requested."),
-        ("follow-up-sms-en-v1", "Counselling follow-up", "SMS", "Hi {first_name}, your admissions counsellor is ready to help with {programme}. Please reply to arrange a convenient time."),
+        ("enquiry-acknowledgement-en-v1", "Enquiry acknowledgement", "WhatsApp", "Hello {first_name}, we received your enquiry about {programme}. An admissions counsellor will contact you soon."),
+        ("programme-summary-en-v1", "Programme information", "WhatsApp", "Hi {first_name}, we can walk you through the curriculum and entry requirements for {programme}. Reply to request the details."),
+        ("brochure-request-en-v1", "Brochure sharing", "WhatsApp", "Hi {first_name}, the {programme} brochure is ready. Reply here so we can share the admissions guide."),
+        ("counselling-appointment-en-v1", "Counselling appointment", "WhatsApp", "Hello {first_name}, please confirm a convenient time to discuss {programme} with your admissions counsellor."),
+        ("missing-documents-en-v1", "Missing documents", "WhatsApp", "Hi {first_name}, we still need documents to review your {programme} application. Reply here for the checklist."),
+        ("scholarship-guidance-en-v1", "Scholarship information", "WhatsApp", "Hi {first_name}, admissions can help you check scholarship options for {programme}. Reply for the eligibility details."),
+        ("application-deadline-en-v1", "Admission deadline", "WhatsApp", "Hi {first_name}, the application deadline for {programme} is approaching. Please check your admissions portal or contact your counsellor."),
+        ("application-status-en-v1", "Application status update", "WhatsApp", "Hello {first_name}, there is an update on your {programme} application. Please open your admissions portal to review it."),
+        ("follow-up-sms-en-v1", "Counselling follow-up", "SMS", "Hi {first_name}, your admissions counsellor is ready to help with {programme}. Contact admissions to arrange a convenient time."),
+        ("application-sms-en-v1", "Application reminder", "SMS", "Hello {first_name}, please check the admissions portal to complete your {programme} application."),
     ]
     for key, title, channel, body in templates:
         if not frappe.db.exists("UC Template", {"template_revision_key": key}):

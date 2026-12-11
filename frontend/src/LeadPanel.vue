@@ -1,14 +1,18 @@
 <script setup>
-import { computed, inject } from 'vue'
+import { computed, inject, onUnmounted, ref } from 'vue'
 import { Alert, Badge, Button, Icon, Select } from 'frappe-ui'
 import LeadMessage from './LeadMessage.vue'
 import ReferencePanel from './ReferencePanel.vue'
+import WhatsAppPanel from './WhatsAppPanel.vue'
 import { date, plain, tone } from './api'
 import { workspaceContext } from './leadWorkspace'
 
 const props = defineProps({ params: Object, panel: String })
 const { detail, boot, action, update, refresh } = inject(workspaceContext)
 const id = computed(() => props.panel || props.params?.api.id)
+const visible = ref(props.params?.api.isVisible ?? true)
+const visibility = props.params?.api.onDidVisibilityChange(event => { visible.value = event.isVisible })
+onUnmounted(() => visibility?.dispose())
 const lead = computed(() => detail.value.lead)
 const voice = computed(() => detail.value.endpoints.find(row => row.channel === 'Voice'))
 const activity = computed(() => [
@@ -19,7 +23,8 @@ const activity = computed(() => [
 </script>
 
 <template>
-  <LeadMessage v-if="id === 'whatsapp' || id === 'sms'" :channel="id === 'whatsapp' ? 'WhatsApp' : 'SMS'" />
+  <WhatsAppPanel v-if="id === 'whatsapp'" :visible="visible" />
+  <LeadMessage v-else-if="id === 'sms'" channel="SMS" />
   <section v-else class="dock-body h-full">
     <template v-if="id === 'applicant'">
       <div class="grid gap-4">
