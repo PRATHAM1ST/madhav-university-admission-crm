@@ -84,7 +84,8 @@ body { @apply bg-surface-base text-base text-ink-gray-9 antialiased; }
 .dock-mobile-tabs button[aria-pressed="true"] { @apply bg-teal-50 font-medium text-teal-900; }
 .dock-mobile-content { min-height: 490px; height: calc(100dvh - 250px); }
 .wa-panel { @apply flex h-full min-h-0 min-w-0 flex-col; }
-.wa-header { @apply grid gap-2 border-b border-teal-100 bg-white px-3 py-2; }
+.wa-header { @apply grid gap-2 overflow-auto border-b border-teal-100 bg-white px-3 py-2; max-height: 38%; flex-shrink: 0; }
+.wa-panel .dock-composer { max-height: 52%; }
 .wa-conversation { @apply flex min-h-0 flex-1 flex-col gap-2 overflow-auto px-3 py-2; background: #f2f6f4; }
 .wa-day { @apply mx-auto rounded-full bg-white px-2.5 py-1 text-xs text-ink-gray-6; }
 .wa-bubble { @apply rounded-8 px-3 py-2 text-sm; width: fit-content; max-width: min(90%, 35rem); overflow-wrap: anywhere; }

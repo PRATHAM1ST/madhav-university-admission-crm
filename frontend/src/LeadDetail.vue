@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onUnmounted, provide, ref, shallowRef, toRef } from 'vue'
 import { Avatar, Badge, Button, Select } from 'frappe-ui'
-import { DockviewVue } from 'dockview-vue'
+import { DockviewVue, themeLight } from 'dockview-vue'
 import 'dockview-vue/dist/styles/dockview.css'
 import LeadPanel from './LeadPanel.vue'
 import { call, tone } from './api'
@@ -58,11 +58,11 @@ onUnmounted(() => {
   release()
 })
 
-function addPanel(id, referencePanel, direction, initialWidth) {
+function addPanel(id, referencePanel, direction, size = {}) {
   return view.value.addPanel({
-    id, title: panelTitles[id], component: 'LeadPanel', renderer: 'always',
+    id, title: panelTitles[id], component: 'LeadPanel', renderer: 'onlyWhenVisible',
     minimumWidth: 235, minimumHeight: 155,
-    ...(initialWidth ? { initialWidth } : {}),
+    ...size,
     ...(referencePanel ? { position: { referencePanel, direction } } : {}),
   })
 }
@@ -84,10 +84,10 @@ function arrange(preset) {
     const primary = preset === 'calling' ? 'calling' : 'whatsapp'
     addPanel(primary)
     for (const id of ['whatsapp', 'calling', 'sms'].filter(id => id !== primary)) addPanel(id, primary, 'within')
-    addPanel('applicant', primary, 'right', 295)
+    addPanel('applicant', primary, 'right', { initialWidth: 295 })
     addPanel('tasks', 'applicant', 'within')
     addPanel('reference', 'applicant', 'within')
-    addPanel('activity', primary, 'below')
+    addPanel('activity', primary, 'below', { initialHeight: 205 })
     addPanel('notes', 'activity', 'within')
     api.getPanel('activity').api.setActive()
     api.getPanel('applicant').api.setActive()
@@ -105,8 +105,15 @@ async function onReady({ api }) {
   }
   if (current !== generation) return
   try {
-    if (saved.value && Object.keys(saved.value.panels).length) api.fromJSON(saved.value)
-    else arrange('default')
+    if (saved.value && Object.keys(saved.value.panels).length) {
+      const layout = saved.value
+      api.fromJSON({
+        ...layout,
+        panels: Object.fromEntries(Object.entries(layout.panels).map(([id, panel]) => [
+          id, { ...panel, renderer: 'onlyWhenVisible' },
+        ])),
+      })
+    } else arrange('default')
   } catch {
     arrange('default')
   }
@@ -190,7 +197,7 @@ function maximize() {
           <Button variant="ghost" :icon-left="isMaximized ? 'lucide-minimize-2' : 'lucide-maximize-2'" :disabled="!active" @click="maximize">{{ isMaximized ? 'Restore' : 'Maximize' }}</Button>
         </div>
       </div>
-      <DockviewVue class="dockview-theme-light lead-dock" :disable-floating-groups="true" @ready="onReady" />
+      <DockviewVue class="lead-dock" :theme="themeLight" :disable-floating-groups="true" @ready="onReady" />
     </template>
     <template v-else>
       <div class="dock-mobile-tabs" role="group" aria-label="Workspace panels">
