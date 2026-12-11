@@ -1,6 +1,6 @@
 # Exotel integration plan
 
-Admissions Connect runs voice, recordings, inbound routing, SMS and WhatsApp locally in simulation mode. The simulator uses Exotel-shaped requests and status fixtures through the existing outbox. It stores real CRM workflow data such as notes and follow-ups. It uses a short synthetic WAV for playback.
+Admissions Connect runs voice, recordings, inbound routing, SMS and WhatsApp locally in simulation mode. The outbox routes voice and SMS through Exotel-shaped fixtures and WhatsApp through Meta Cloud API fixtures. It stores notes and follow-ups in Frappe and uses a short synthetic WAV for playback. The WhatsApp row below describes a possible future Exotel provider option.
 
 ## Admissions workflow
 

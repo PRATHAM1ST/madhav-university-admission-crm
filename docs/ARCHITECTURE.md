@@ -7,13 +7,13 @@ The two blueprint PDFs and companion data dictionary informed the model and oper
 ## Communication lifecycle
 
 1. A command verifies the recipient, role, channel consent, and current template or WhatsApp reply window. It stores a durable intent with a unique idempotency key and schedules a job after commit.
-2. A worker rechecks the policy and records its attempt before passing an Exotel-shaped command to the local transport. Acceptance and later delivery or call progress are separate. Refusal and timeout remain distinct. The scheduler recreates missed work and never retries uncertain sends automatically.
+2. A worker rechecks the policy and records its attempt before passing the command to the network-free transport. Voice and SMS use Exotel Voice v1 and SMS v1 contracts. WhatsApp uses the Meta Cloud API contract. Acceptance and later delivery or call progress are separate. Refusal and timeout remain distinct. The scheduler recreates missed work and never retries uncertain sends automatically.
 3. Receipts are recorded under unique event keys and progress does not regress when delayed lower states arrive. Opt-outs suppress queued work. CRM Call Log holds call status, duration and the linked wrap-up. Connected simulations can expose a synthetic playback sample through the authenticated recording endpoint.
 4. Campaign approval freezes the template fingerprint and recipient preview. A separate manager approves it. Queueing checks current eligibility again and preserves per-recipient intent IDs.
 
 ## Future provider work
 
-The [Exotel integration plan](EXOTEL-INTEGRATION.md) covers live transport, verified webhook ingress, sender onboarding, private recording storage and call-leg accounting. Teams beyond a single admissions group need explicit team scopes and verification of installed upstream routes before using applicant data.
+The [Day 1 implementation handover](implementation/DAY-1.md) covers the installed native components, simulated provider contracts and workspace migration. The [Exotel integration plan](EXOTEL-INTEGRATION.md) covers future live transport, verified webhook ingress, sender onboarding, private recording storage and call-leg accounting. Teams beyond a single admissions group need explicit team scopes and verification of installed upstream routes before using applicant data.
 
 ## Counsellor performance
 
