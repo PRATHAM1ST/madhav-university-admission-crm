@@ -1,5 +1,6 @@
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+from university_communications.domain import LOST_REASONS, STAGES
 
 
 def create_roles():
@@ -21,15 +22,30 @@ def after_migrate():
         {"fieldname": "uc_reference_programme", "label": "Catalogue programme", "fieldtype": "Link", "options": "UC Programme", "insert_after": "uc_programme", "read_only": 1},
         {"fieldname": "uc_cycle", "label": "Admission cycle", "fieldtype": "Data", "insert_after": "uc_programme"},
         {"fieldname": "uc_city", "label": "City", "fieldtype": "Data", "insert_after": "uc_cycle"},
-        {"fieldname": "uc_stage", "label": "Admission stage", "fieldtype": "Select", "options": "New\nContacted\nInterested\nApplication\nAdmitted\nNot interested", "default": "New", "insert_after": "uc_city"},
+        {"fieldname": "uc_stage", "label": "Admission stage", "fieldtype": "Select", "options": "\n".join(STAGES), "default": "New", "insert_after": "uc_city"},
+        {"fieldname": "uc_lost_reason", "label": "Closed enquiry reason", "fieldtype": "Select", "options": "\n" + "\n".join(LOST_REASONS), "insert_after": "uc_stage"},
         {"fieldname": "uc_priority", "label": "Priority", "fieldtype": "Select", "options": "Normal\nHigh", "default": "Normal", "insert_after": "uc_stage"},
         {"fieldname": "uc_next_follow_up", "label": "Next follow-up", "fieldtype": "Datetime", "insert_after": "uc_priority"},
         {"fieldname": "uc_source_key", "label": "Intake identity", "fieldtype": "Data", "unique": 1, "read_only": 1, "insert_after": "uc_next_follow_up"},
         {"fieldname": "uc_source_label", "label": "Enquiry source", "fieldtype": "Data", "insert_after": "uc_source_key"},
         {"fieldname": "uc_is_demo", "label": "Fictional demo record", "fieldtype": "Check", "read_only": 1, "insert_after": "uc_source_label"},
+        {"fieldname": "uc_campus", "label": "Preferred campus", "fieldtype": "Data", "insert_after": "uc_city"},
+        {"fieldname": "uc_previous_institution", "label": "Previous institution", "fieldtype": "Data", "insert_after": "uc_campus"},
+        {"fieldname": "uc_qualification", "label": "Qualification", "fieldtype": "Data", "insert_after": "uc_previous_institution"},
+        {"fieldname": "uc_academic_background", "label": "Academic background", "fieldtype": "Small Text", "insert_after": "uc_qualification"},
+        {"fieldname": "uc_academic_score", "label": "Academic score", "fieldtype": "Data", "insert_after": "uc_academic_background"},
+        {"fieldname": "uc_guardian_role", "label": "Alternate contact role", "fieldtype": "Select", "options": "\nParent\nGuardian", "insert_after": "uc_academic_score"},
+        {"fieldname": "uc_guardian_name", "label": "Alternate contact name", "fieldtype": "Data", "insert_after": "uc_guardian_role"},
+        {"fieldname": "uc_guardian_phone", "label": "Alternate contact phone", "fieldtype": "Data", "insert_after": "uc_guardian_name"},
+        {"fieldname": "uc_contact_preference", "label": "Communication preference", "fieldtype": "Select", "options": "\nWhatsApp\nSMS\nVoice", "insert_after": "uc_guardian_phone"},
+        {"fieldname": "uc_scholarship_interest", "label": "Scholarship interest", "fieldtype": "Check", "insert_after": "uc_contact_preference"},
+        {"fieldname": "uc_document_status", "label": "Document status", "fieldtype": "Select", "options": "\nPending\nReceived\nVerified", "insert_after": "uc_scholarship_interest"},
+        {"fieldname": "uc_next_action", "label": "Next action", "fieldtype": "Data", "insert_after": "uc_document_status"},
     ], "ToDo": [
         {"fieldname": "uc_follow_up", "label": "Admissions follow-up", "fieldtype": "Check", "read_only": 1},
         {"fieldname": "uc_due_at", "label": "Admissions due time", "fieldtype": "Datetime", "read_only": 1},
+        {"fieldname": "uc_task_kind", "label": "Admissions task type", "fieldtype": "Select", "options": "\nFollow-up\nCallback\nAppointment\nApplication deadline\nMissing documents", "read_only": 1},
+        {"fieldname": "uc_completion_outcome", "label": "Admissions completion outcome", "fieldtype": "Small Text", "read_only": 1},
         {"fieldname": "uc_completed_by", "label": "Admissions follow-up completed by", "fieldtype": "Link", "options": "User", "read_only": 1},
         {"fieldname": "uc_completed_at", "label": "Admissions follow-up completed at", "fieldtype": "Datetime", "read_only": 1},
         {"fieldname": "uc_due_at_completion", "label": "Admissions due time at completion", "fieldtype": "Datetime", "read_only": 1, "hidden": 1},

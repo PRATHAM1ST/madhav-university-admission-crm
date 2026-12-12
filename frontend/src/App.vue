@@ -3,10 +3,11 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Alert, Avatar, Badge, Button, Dialog, FrappeUIProvider, Icon, Select,
-  Sidebar, SidebarItem, SidebarLabel, Spinner, TabButtons, TextInput,
+  Sidebar, SidebarItem, SidebarLabel, Spinner,
 } from 'frappe-ui'
 import LeadDetail from './LeadDetail.vue'
 import LeadTable from './LeadTable.vue'
+import LeadsPage from './LeadsPage.vue'
 import CallConsole from './CallConsole.vue'
 import CallHistory from './CallHistory.vue'
 import DistributionDialog from './DistributionDialog.vue'
@@ -32,11 +33,8 @@ const feedback = ref(null)
 const modal = ref(null)
 const menu = ref(false)
 const data = ref(null)
-const search = ref('')
-const stage = ref('')
-const filter = ref('all')
+const leadListRevision = ref(0)
 const offset = ref(0)
-const selected = ref([])
 const distribution = ref(null)
 const consoleCall = ref(null)
 const activeVoice = ref(null)
@@ -51,7 +49,6 @@ const availableNav = computed(() => navigation
 const pageTitle = computed(() => page.value === 'lead' ? data.value?.lead?.lead_name || 'Enquiry' : availableNav.value.find(x => x[0] === page.value)?.[1] || 'Leads')
 const rows = computed(() => data.value?.items || [])
 let pageRequest
-let searchTimer
 let feedbackTimer
 let pollTimer
 let callTimer
@@ -86,7 +83,6 @@ function route() {
   leadId.value = page.value === 'lead' ? id : ''
   offset.value = 0
   data.value = null
-  selected.value = []
   distribution.value = null
   referenceLead.value = ''
   clearTimeout(pollTimer)
@@ -102,13 +98,8 @@ async function load({ quiet = false } = {}) {
   error.value = ''
   try {
     let result
-    if (page.value === 'leads') {
-      const [list, stats] = await Promise.all([
-        read('list_leads', { search: search.value, stage: stage.value, priority: filter.value === 'priority' ? 'High' : '', followups: Number(filter.value === 'followups'), assignment: filter.value === 'intake' ? 'intake' : '', offset: offset.value }),
-        read('overview'),
-      ])
-      result = { ...list, stats }
-    } else if (page.value === 'lead') {
+    if (page.value === 'leads') leadListRevision.value++
+    else if (page.value === 'lead') {
       const [detail, calls] = await Promise.all([
         read('lead_detail', { name: leadId.value }),
         read('calls.history', { lead: leadId.value }),
@@ -122,13 +113,7 @@ async function load({ quiet = false } = {}) {
     else if (page.value === 'reference') referenceRevision.value++
     else if (page.value === 'campaigns') result = await read('campaigns.list_campaigns')
     else if (page.value === 'providers') result = await read('provider_health')
-    if (pageRequest === request) {
-      data.value = result
-      if (page.value === 'leads' && selected.value.length) {
-        const visible = new Set(result.items.map(row => row.name))
-        selected.value = selected.value.filter(name => visible.has(name))
-      }
-    }
+    if (pageRequest === request) data.value = result
   } catch (err) {
     if (pageRequest === request && !request.signal.aborted) {
       error.value = err.message
@@ -138,14 +123,6 @@ async function load({ quiet = false } = {}) {
     if (pageRequest === request) busy.value = false
   }
 }
-
-watch(search, () => {
-  clearTimeout(searchTimer)
-  selected.value = []
-  offset.value = 0
-  searchTimer = setTimeout(() => { if (page.value === 'leads') load({ quiet: true }) }, 280)
-})
-watch([stage, filter], () => { selected.value = []; offset.value = 0; load({ quiet: true }) })
 
 watch(() => currentRoute.fullPath, route)
 
@@ -161,21 +138,16 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   pageRequest?.abort()
-  for (const timer of [searchTimer, feedbackTimer, pollTimer]) clearTimeout(timer)
+  for (const timer of [feedbackTimer, pollTimer]) clearTimeout(timer)
   clearInterval(callTimer)
 })
 
 function paginate(direction) {
-  selected.value = []
   offset.value = Math.max(0, offset.value + direction * 50)
   load({ quiet: true })
 }
-function selectLead(name, checked) {
-  selected.value = checked ? [...new Set([...selected.value, name])] : selected.value.filter(id => id !== name)
-}
 async function distributed(count) {
   distribution.value = null
-  selected.value = []
   offset.value = 0
   notify(`${count} ${count === 1 ? 'lead' : 'leads'} assigned`)
   await load({ quiet: true })
@@ -192,7 +164,7 @@ function openCall(record = null) {
     lead: detail?.lead, initial: record,
     blocked: record ? '' : voice?.blocked_reason || (voice ? '' : 'A verified voice endpoint is required.'),
     outcomes: detail?.calls?.outcomes || activeVoice.value?.outcomes || data.value?.outcomes || [],
-    stages: boot.value.stages, device: activeVoice.value?.device, agent: boot.value.full_name,
+    stages: boot.value.stages, lostReasons: boot.value.lost_reasons, device: activeVoice.value?.device, agent: boot.value.full_name,
     recipient: record?.recipient || voice?.phone_e164, endpoint: voice?.name,
   }
 }
@@ -298,6 +270,7 @@ async function leadAction(action, target) {
       { key: 'content', label: 'Counselling note', type: 'textarea', required: true },
       { key: 'follow_up', label: 'Follow-up time (IST)', type: 'datetime-local' },
     ], 'Save note', values => mutate('add_note', { lead, content: values.content, follow_up: values.follow_up ? values.follow_up.replace('T', ' ') : null }, 'Note saved'))
+    if (action === 'profile') editApplicant()
     if (action === 'call') openCall(target)
     if (action === 'reference') referenceLead.value = lead
     if (action === 'incoming') openDialog('Simulate a WhatsApp reply', 'A reply opens the service window. Enter STOP to record an opt-out.', [
@@ -334,6 +307,40 @@ async function leadAction(action, target) {
       ], 'Reassign', values => mutate('update_lead', { name: lead, ...values }, 'Enquiry reassigned'))
     }
   } catch (err) { notify(err.message, 'red') }
+}
+
+function updateLead(values) {
+  const name = leadId.value
+  if (values.stage === 'Not interested') {
+    openDialog('Close enquiry', 'Select a reason to record with this stage change.', [
+      { key: 'lost_reason', label: 'Reason', type: 'select', options: boot.value.lost_reasons, required: true },
+    ], 'Close enquiry', ({ lost_reason }) => mutate('update_lead', { name, ...values, lost_reason }, 'Enquiry updated'))
+    return
+  }
+  simpleAction('update_lead', { name, ...values }, 'Enquiry updated')
+}
+
+function editApplicant() {
+  const lead = data.value.lead
+  const fields = [
+    ['uc_programme', 'Programme', 'text', 120, true],
+    ['uc_cycle', 'Admission intake', 'text', 40, true],
+    ['uc_city', 'Location'], ['uc_campus', 'Preferred campus'], ['uc_source_label', 'Enquiry source'],
+    ['uc_previous_institution', 'Previous institution', 'text', 140],
+    ['uc_qualification', 'Qualification'], ['uc_academic_background', 'Academic background', 'textarea', 1000],
+    ['uc_academic_score', 'Academic score', 'text', 40],
+    ['uc_guardian_role', 'Alternate contact role', 'select', 20, false, ['', 'Parent', 'Guardian']],
+    ['uc_guardian_name', 'Alternate contact name'], ['uc_guardian_phone', 'Alternate contact phone', 'tel', 40],
+    ['uc_contact_preference', 'Preferred channel', 'select', 20, false, ['', 'WhatsApp', 'SMS', 'Voice']],
+    ['uc_scholarship_interest', 'Scholarship interest', 'select', 1, false, [{ label: 'No', value: '0' }, { label: 'Yes', value: '1' }]],
+    ['uc_document_status', 'Document status', 'select', 20, false, ['', 'Pending', 'Received', 'Verified']],
+    ['uc_next_action', 'Next action', 'text', 140],
+  ].map(([key, label, type, maxlength, required, options]) => ({
+    key, label, type, maxlength: maxlength || 80, required, options,
+    value: key === 'uc_scholarship_interest' ? String(lead[key] || 0) : lead[key] || '',
+  }))
+  openDialog('Edit applicant details', 'Use fictional records. Channel recipient and consent are managed in the communications panels.', fields, 'Save details',
+    details => mutate('lead_workspace.save_profile', { name: lead.name, details }, 'Applicant details saved'))
 }
 
 async function simpleAction(method, args, message) {
@@ -411,30 +418,18 @@ async function signOut() {
             <header><h1 class="text-2xl font-semibold">Reference library</h1><p class="mt-1.5 text-ink-gray-6">Find programme details, shared guidance and your personal notes.</p></header>
             <ReferencePanel :manager="boot.is_manager" :revision="referenceRevision" />
           </div>
+          <LeadsPage v-else-if="page === 'leads'" :boot="boot" :revision="leadListRevision" :initial-filters="currentRoute.query" @new="newLead" @distribute="distribution = $event" @notice="notify" />
           <div v-else-if="busy && !data && page !== 'workflow'" class="grid place-items-center py-24"><Spinner class="size-5" /></div>
-          <LeadDetail v-else-if="page === 'lead' && data" :key="leadId" :data="data" :boot="boot" :sending="sending" @action="leadAction" @send="sendMessage" @refresh="refreshCommunication" @templates="refreshTemplates" @update="values => simpleAction('update_lead', { name: leadId, ...values }, 'Enquiry updated')" />
-          <div v-else-if="(page === 'leads' || page === 'followups') && data" class="mx-auto flex max-w-screen-xl flex-col gap-5">
-            <header class="flex flex-wrap items-start justify-between gap-3"><div><h1 class="text-2xl font-semibold">{{ page === 'leads' ? 'Admissions leads' : 'Scheduled follow-ups' }}</h1><p class="mt-1.5 text-base text-ink-gray-6">{{ page === 'leads' ? (boot.is_manager ? 'Manage enquiries across your admissions team.' : 'Manage enquiries assigned to you.') : 'Open follow-ups in due order. All times are in IST.' }}</p></div><Button v-if="page === 'leads'" variant="solid" icon-left="lucide-plus" @click="newLead">New lead</Button></header>
-            <div v-if="data.stats" class="grid grid-cols-2 overflow-hidden rounded-8 border border-outline-gray-2 md:grid-cols-4" aria-label="Admissions overview">
-              <div v-for="[label, count, icon] in [[boot.is_manager ? 'Team leads' : 'Assigned leads', data.stats.total, 'users'], ['Interested', data.stats.interested, 'message-circle'], ['In application', data.stats.applications, 'file-text'], ['Follow-ups due', data.stats.follow_ups, 'calendar-clock']]" :key="label" class="border-b border-r border-outline-gray-1 p-4 last:border-r-0 md:border-b-0">
-                <div class="mb-3 flex items-center justify-between gap-2 text-sm text-ink-gray-6">{{ label }}<Icon :name="`lucide-${icon}`" class="size-4" /></div><div class="text-2xl font-semibold tabular-nums">{{ count }}</div>
+          <LeadDetail v-else-if="page === 'lead' && data" :key="leadId" :data="data" :boot="boot" :sending="sending" @action="leadAction" @send="sendMessage" @refresh="refreshCommunication" @templates="refreshTemplates" @update="updateLead" />
+          <div v-else-if="page === 'followups' && data" class="mx-auto grid max-w-screen-xl gap-5">
+            <header><h1 class="text-2xl font-semibold">Scheduled follow-ups</h1><p class="mt-1.5 text-ink-gray-6">Open follow-ups in due order. All times are in IST.</p></header>
+            <section class="rounded-8 border border-outline-gray-2">
+              <LeadTable v-if="rows.length" :rows="rows" :user="boot.user" />
+              <p v-else class="p-8 text-center text-ink-gray-6">No scheduled follow-ups.</p>
+              <div class="flex justify-end gap-2 border-t border-outline-gray-2 p-2">
+                <Button variant="ghost" :disabled="offset === 0" @click="paginate(-1)">Previous</Button>
+                <Button variant="ghost" :disabled="!data.has_more" @click="paginate(1)">Next</Button>
               </div>
-            </div>
-            <section class="overflow-hidden rounded-8 border border-outline-gray-2">
-              <div v-if="page === 'leads'" class="flex flex-wrap items-center justify-between gap-3 border-b border-outline-gray-2 p-3">
-                <TabButtons v-model="filter" :options="[{ label: 'All leads', value: 'all' }, ...(boot.is_manager ? [{ label: 'Intake queue', value: 'intake' }] : []), { label: 'High priority', value: 'priority' }, { label: 'Follow-ups', value: 'followups' }]" />
-                <div class="flex flex-wrap gap-2"><TextInput v-model="search" type="search" icon-left="lucide-search" aria-label="Search leads" placeholder="Search leads" /><Select v-model="stage" aria-label="Admission stage" :options="[{ label: 'All stages', value: '' }, ...boot.stages]" placeholder="All stages" /></div>
-              </div>
-              <div v-if="page === 'leads' && boot.is_manager && rows.length" class="flex flex-wrap items-center justify-between gap-2 border-b border-outline-gray-2 bg-surface-gray-1 px-4 py-2.5">
-                <div class="flex flex-wrap items-center gap-3">
-                  <label class="inline-flex cursor-pointer items-center gap-2 text-sm font-medium"><input type="checkbox" class="size-4" :checked="selected.length === rows.length" :indeterminate="selected.length > 0 && selected.length < rows.length" @change="selected = $event.target.checked ? rows.map(row => row.name) : []" />Select this page</label>
-                  <span v-if="selected.length" class="text-sm text-ink-gray-6" aria-live="polite">{{ selected.length }} selected</span>
-                </div>
-                <Button variant="solid" size="sm" icon-left="lucide-users-round" :disabled="!selected.length" @click="distribution = [...selected]">Distribute leads</Button>
-              </div>
-              <LeadTable v-if="rows.length" :rows="rows" :user="boot.user" :selectable="page === 'leads' && boot.is_manager" :selected="selected" @select="selectLead" />
-              <div v-else class="flex flex-col items-center gap-3 px-4 py-12 text-ink-gray-6"><Icon :name="page === 'leads' ? 'lucide-users' : 'lucide-calendar-clock'" class="size-6" /><p>{{ page === 'leads' ? 'No leads match this view.' : 'No scheduled follow-ups.' }}</p></div>
-              <div class="flex items-center justify-between gap-2 border-t border-outline-gray-2 px-4 py-2.5 text-sm text-ink-gray-6"><span>{{ rows.length ? `Showing ${offset + 1}–${offset + rows.length}` : '0 enquiries' }}</span><div class="flex gap-2"><Button variant="ghost" size="sm" :disabled="offset === 0" @click="paginate(-1)">Previous</Button><Button variant="ghost" size="sm" :disabled="!data.has_more" @click="paginate(1)">Next</Button></div></div>
             </section>
           </div>
           <CallHistory v-else-if="page === 'calls' && data" :items="data.items" :manager="boot.is_manager" @open="openCall" @inbound="inboundCall" />

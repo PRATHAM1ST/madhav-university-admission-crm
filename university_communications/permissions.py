@@ -1,5 +1,6 @@
 """Apply the same assigned-lead boundary to commands, lists and direct REST reads."""
 import frappe
+from university_communications.domain import LOST_REASONS
 
 
 def is_manager(user=None):
@@ -91,11 +92,16 @@ def personal_note_permission(doc, user=None, permission_type=None, **kwargs):
 
 
 def validate_lead(doc, method=None):
+    previous = doc.get_doc_before_save()
+    if doc.uc_stage == "Not interested" and (not previous or previous.uc_stage != doc.uc_stage):
+        if doc.uc_lost_reason not in LOST_REASONS:
+            frappe.throw("Choose a reason for closing the enquiry.")
+    if doc.uc_stage != "Not interested" and previous and previous.uc_stage != doc.uc_stage:
+        doc.uc_lost_reason = None
     if doc.is_new():
         if not is_manager() and doc.lead_owner != frappe.session.user:
             frappe.throw("Only managers can assign an enquiry to another user.", frappe.PermissionError)
         return
-    previous = doc.get_doc_before_save()
     if previous and doc.lead_owner != previous.lead_owner and not is_manager():
         frappe.throw("Only managers can reassign an enquiry.", frappe.PermissionError)
     if previous and doc.mobile_no != previous.mobile_no and frappe.db.exists("UC Endpoint", {"lead": doc.name}):

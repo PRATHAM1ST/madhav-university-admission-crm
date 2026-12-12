@@ -157,9 +157,9 @@ def permitted_log(name, write=False):
 
 
 @frappe.whitelist(methods=["POST"])
-def wrap_up(name, outcome, note="", follow_up=None, stage=None, next_action=""):
+def wrap_up(name, outcome, note="", follow_up=None, stage=None, next_action="", lost_reason=None):
     call = permitted_log(name, write=True)
-    require_lead(call.reference_docname, write=True, for_update=True)
+    lead = require_lead(call.reference_docname, write=True, for_update=True)
     lock("CRM Call Log", name)
     call.reload()
     if outcome not in OUTCOMES:
@@ -173,6 +173,8 @@ def wrap_up(name, outcome, note="", follow_up=None, stage=None, next_action=""):
     summary_key = {"outcome": outcome, "note": note, "follow_up": follow_up or None}
     if stage or next_action:
         summary_key.update(stage=stage, next_action=next_action)
+    if lost_reason:
+        summary_key["lost_reason"] = lost_reason
     digest = fingerprint(summary_key)
     if call.uc_wrap_hash:
         if call.uc_wrap_hash != digest:
@@ -185,7 +187,9 @@ def wrap_up(name, outcome, note="", follow_up=None, stage=None, next_action=""):
         summary += f"\nNext action: {next_action}"
     comment = add_note(call.reference_docname, summary, follow_up)["name"]
     if stage:
-        update_lead(call.reference_docname, stage=stage)
+        update_lead(call.reference_docname, stage=stage, lost_reason=lost_reason)
+    if next_action:
+        frappe.db.set_value("CRM Lead", lead.name, "uc_next_action", next_action)
     frappe.db.set_value("CRM Call Log", name, {
         "uc_outcome": outcome, "uc_call_comment": comment, "uc_call_follow_up": follow_up,
         "uc_wrap_hash": digest,

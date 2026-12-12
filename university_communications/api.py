@@ -6,7 +6,7 @@ from string import Formatter
 import uuid
 import frappe
 from frappe.utils import cint, get_datetime, now_datetime
-from university_communications.domain import CHANNELS, SCENARIOS, STAGES, VOICE_SCENARIOS, fingerprint, normalize_phone, render_template, sms_segments
+from university_communications.domain import CHANNELS, LOST_REASONS, SCENARIOS, STAGES, VOICE_SCENARIOS, fingerprint, normalize_phone, render_template, sms_segments
 from university_communications.permissions import require_staff, require_manager, require_lead, is_manager
 from university_communications.policy import audit, current_endpoint, eligibility, endpoint_for, template_fingerprint
 
@@ -46,7 +46,7 @@ def render_for_lead(template, lead):
 @frappe.whitelist()
 def bootstrap():
     require_staff()
-    return {"user": frappe.session.user, "full_name": frappe.db.get_value("User", frappe.session.user, "full_name"), "is_manager": is_manager(), "mode": "Dummy", "stages": STAGES, "site_timezone": frappe.db.get_single_value("System Settings", "time_zone"), "templates": approved_templates(), "programmes": sorted({x.uc_programme for x in frappe.get_list("CRM Lead", fields=["uc_programme"], limit_page_length=1000) if x.uc_programme})}
+    return {"user": frappe.session.user, "full_name": frappe.db.get_value("User", frappe.session.user, "full_name"), "is_manager": is_manager(), "mode": "Dummy", "stages": STAGES, "lost_reasons": LOST_REASONS, "can_export": is_manager() and frappe.has_permission("CRM Lead", "export"), "site_timezone": frappe.db.get_single_value("System Settings", "time_zone"), "templates": approved_templates(), "programmes": sorted({x.uc_programme for x in frappe.get_list("CRM Lead", fields=["uc_programme"], limit_page_length=1000) if x.uc_programme})}
 
 
 @frappe.whitelist()
@@ -98,10 +98,12 @@ def overview():
 @frappe.whitelist()
 def lead_detail(name):
     from university_communications.consent import summaries
+    from university_communications.lead_workspace import PROFILE_FIELDS, last_contacts
 
     doc = require_lead(name)
     endpoints = summaries(name)
-    lead = {k: doc.get(k) for k in LEAD_FIELDS}
+    lead = {k: doc.get(k) for k in (*LEAD_FIELDS, *PROFILE_FIELDS, "uc_lost_reason")}
+    lead["last_contact"] = last_contacts([name]).get(name)
     lead["assigned_name"] = frappe.db.get_value("User", doc.lead_owner, "full_name") if doc.lead_owner else None
     return {
         "lead": lead,
@@ -156,12 +158,14 @@ def create_endpoints(lead, *, verified_fixture=False):
 
 
 @frappe.whitelist(methods=["POST"])
-def update_lead(name, stage=None, priority=None, assigned_to=None):
+def update_lead(name, stage=None, priority=None, assigned_to=None, lost_reason=None):
     doc = require_lead(name, write=True, for_update=True)
     if stage is not None:
         if stage not in STAGES:
             frappe.throw("Choose a valid admission stage.")
         doc.uc_stage = stage
+        if lost_reason is not None:
+            doc.uc_lost_reason = lost_reason
     if priority is not None:
         if priority not in ("Normal", "High"):
             frappe.throw("Choose a valid priority.")

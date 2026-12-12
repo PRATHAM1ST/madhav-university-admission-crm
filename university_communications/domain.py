@@ -6,7 +6,8 @@ import re
 import string
 
 CHANNELS = ("WhatsApp", "SMS", "Voice")
-STAGES = ("New", "Contacted", "Interested", "Application", "Admitted", "Not interested")
+STAGES = ("New", "Contacted", "Interested", "Application", "Application Submitted", "Admitted", "Not interested")
+LOST_REASONS = ("Chose another institution", "Not eligible", "Programme mismatch", "Timing", "Financial constraints", "Unreachable", "Other")
 SCENARIOS = ("Success", "Rejected", "Timeout")
 VOICE_SCENARIOS = (*SCENARIOS, "Connected", "Busy", "No Answer")
 VOICE_TERMINAL = {"Completed", "Failed", "Busy", "No Answer", "Cancelled", "Suppressed"}

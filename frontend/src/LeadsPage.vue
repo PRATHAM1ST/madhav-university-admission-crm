@@ -1,0 +1,347 @@
+<script setup>
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { Alert, Badge, Button, Dialog, Icon, TextInput } from 'frappe-ui'
+import { call, date, tone } from './api'
+
+const props = defineProps({
+  boot: Object, revision: Number, initialFilters: Object,
+})
+const emit = defineEmits(['new', 'distribute', 'notice'])
+const views = [
+  ['all', 'All leads'], ['mine', 'My leads'], ['intake', 'Unassigned leads'],
+  ['new', 'New enquiries'], ['hot', 'Hot leads'], ['today', 'Follow-ups due today'],
+  ['overdue', 'Overdue follow-ups'], ['uncontacted', 'Uncontacted leads'],
+  ['recent', 'Recently contacted'], ['application', 'Application pending'],
+  ['documents', 'Documents pending'], ['admitted', 'Admission confirmed'], ['lost', 'Lost leads'],
+  ['assigned', 'Assigned leads'],
+]
+const columns = {
+  programme: 'Programme', stage: 'Stage', source: 'Source', due: 'Next follow-up',
+  owner: 'Counsellor', intake: 'Intake', priority: 'Priority', campus: 'Campus',
+  documents: 'Documents', contact: 'Last contact',
+}
+const searchable = ['search', 'view', 'sort', 'stage', 'priority', 'programme', 'intake', 'source', 'city', 'campus', 'owner', 'start', 'end']
+const stageLabels = { Application: 'Application started', 'Application Submitted': 'Application submitted', Admitted: 'Admission confirmed', 'Not interested': 'Lost / not interested' }
+const filters = ref({ view: 'all', sort: 'updated', ...routeFilters() })
+const shown = ref(['programme', 'stage', 'source', 'due', 'owner'])
+const mode = ref('table')
+const data = ref(null)
+const saved = ref([])
+const selected = ref([])
+const offset = ref(0)
+const loading = ref(false)
+const error = ref('')
+const advanced = ref(false)
+const saving = ref(false)
+const modal = ref('')
+const label = ref('')
+const stageChange = ref(null)
+const lostReason = ref('')
+const csvText = ref('')
+const csvPreview = ref(null)
+const dragging = ref('')
+const dragTarget = ref('')
+const searchInput = ref(null)
+const rows = computed(() => data.value?.items || [])
+const stages = computed(() => props.boot.stages)
+const visibleViews = computed(() => views.filter(([id]) => id !== 'intake' || props.boot.is_manager))
+let controller
+let debounce
+
+function routeFilters() {
+  return Object.fromEntries(Object.entries(props.initialFilters || {})
+    .filter(([key, value]) => searchable.includes(key) && typeof value === 'string'))
+}
+
+function filterArgs() {
+  return Object.fromEntries(Object.entries(filters.value).filter(([, value]) => value))
+}
+
+async function load() {
+  clearTimeout(debounce)
+  controller?.abort()
+  const request = new AbortController()
+  controller = request
+  loading.value = true
+  try {
+    const result = await call('lead_workspace.list_view', { ...filterArgs(), offset: offset.value }, false, { signal: request.signal })
+    if (request.signal.aborted) return
+    data.value = result
+    const visible = new Set(result.items.map(row => row.name))
+    selected.value = selected.value.filter(id => visible.has(id))
+  } catch (err) {
+    if (!request.signal.aborted) error.value = err.message
+  } finally {
+    if (!request.signal.aborted) loading.value = false
+  }
+}
+
+watch(filters, () => {
+  error.value = ''
+  selected.value = []
+  offset.value = 0
+  controller?.abort()
+  clearTimeout(debounce)
+  loading.value = true
+  debounce = setTimeout(load, 230)
+}, { deep: true })
+watch(() => props.initialFilters, () => {
+  filters.value = { view: 'all', sort: 'updated', ...routeFilters() }
+})
+watch(() => props.revision, load)
+
+function handleSearchKey(event) {
+  if (event.key === '/' && !event.defaultPrevented && !modal.value
+    && !event.target.closest?.('input, textarea, select, [contenteditable]')) {
+    event.preventDefault()
+    searchInput.value?.$el.querySelector('input')?.focus()
+  }
+}
+onMounted(async () => {
+  window.addEventListener('keydown', handleSearchKey)
+  load()
+  try { saved.value = await call('lead_workspace.saved_views') }
+  catch (err) { error.value = err.message }
+})
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleSearchKey)
+  controller?.abort()
+  clearTimeout(debounce)
+})
+
+function paginate(direction) {
+  offset.value = Math.max(0, offset.value + direction * 50)
+  selected.value = []
+  load()
+}
+
+function select(id, checked) {
+  selected.value = checked ? [...new Set([...selected.value, id])] : selected.value.filter(name => name !== id)
+}
+
+function requestStage(row, stage) {
+  if (saving.value || loading.value || !row || !stage || (row.uc_stage || 'New') === stage) return
+  stageChange.value = { row, stage }
+  lostReason.value = ''
+  if (stage === 'Not interested') modal.value = 'stage'
+  else applyStage()
+}
+
+function drop(stage) {
+  const row = rows.value.find(item => item.name === dragging.value)
+  dragging.value = ''
+  dragTarget.value = ''
+  requestStage(row, stage)
+}
+
+async function applyStage() {
+  const { row, stage } = stageChange.value || {}
+  if (!stage || saving.value) return
+  saving.value = true
+  error.value = ''
+  try {
+    if (row) {
+      await call('lead_workspace.move', { name: row.name, previous: row.uc_stage || 'New', stage, lost_reason: lostReason.value || null }, true)
+    } else {
+      const leads = Object.fromEntries(rows.value.filter(item => selected.value.includes(item.name)).map(item => [item.name, item.uc_stage || 'New']))
+      await call('lead_workspace.bulk_move', { leads, stage, lost_reason: lostReason.value || null }, true)
+      selected.value = []
+    }
+    modal.value = ''
+    emit('notice', row ? 'Admission stage updated' : 'Selected stages updated')
+    await load()
+  } catch (err) {
+    modal.value = ''
+    error.value = err.message
+    await load()
+  } finally { saving.value = false }
+}
+
+function applyView(view) {
+  filters.value = { view: 'all', sort: 'updated', ...view.filters }
+  shown.value = [...view.columns]
+  mode.value = view.mode
+}
+
+async function viewAction(remove = false) {
+  if (saving.value) return
+  saving.value = true
+  try {
+    saved.value = remove
+      ? await call('lead_workspace.delete_view', { label: label.value }, true)
+      : await call('lead_workspace.save_view', { label: label.value, filters: filterArgs(), columns: shown.value, mode: mode.value }, true)
+    modal.value = ''
+  } catch (err) { error.value = err.message }
+  finally { saving.value = false }
+}
+
+async function download() {
+  try {
+    const csv = await call('lead_workspace.export_csv', filterArgs())
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'admissions-leads.csv'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (err) { error.value = err.message }
+}
+
+async function importRows(confirmed = false) {
+  if (saving.value) return
+  error.value = ''
+  saving.value = true
+  try {
+    const result = await call('lead_workspace.import_csv', { content: csvText.value, confirmed: Number(confirmed) }, true)
+    if (confirmed) {
+      emit('notice', `${result.imported} new enquiries imported`)
+      modal.value = ''
+      await load()
+    } else csvPreview.value = result.rows
+  } catch (err) { error.value = err.message }
+  finally { saving.value = false }
+}
+
+function cell(row, field) {
+  return ({
+    programme: row.uc_programme, source: row.uc_source_label, due: date(row.uc_next_follow_up, true),
+    owner: row.lead_owner === props.boot.user ? 'You' : row.assigned_name || 'Unassigned',
+    intake: row.uc_cycle, priority: row.uc_priority, campus: row.uc_campus,
+    documents: row.uc_document_status, contact: date(row.last_contact, true),
+  })[field] || '—'
+}
+</script>
+
+<template>
+  <div class="mx-auto flex min-w-0 max-w-screen-2xl flex-col gap-5">
+    <header class="flex flex-wrap items-start justify-between gap-3">
+      <h1 class="text-2xl font-semibold">Admissions leads</h1>
+      <div class="flex flex-wrap gap-2">
+        <Button v-if="boot.can_export" variant="outline" @click="download">Export CSV</Button>
+        <Button v-if="boot.is_manager" variant="outline" @click="csvText = ''; csvPreview = null; error = ''; modal = 'import'">Import CSV</Button>
+        <Button variant="solid" icon-left="lucide-plus" @click="emit('new')">New lead</Button>
+      </div>
+    </header>
+
+    <div class="grid gap-3 rounded-8 border border-outline-gray-2 p-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <TextInput ref="searchInput" v-model="filters.search" type="search" icon-left="lucide-search" aria-label="Search leads" placeholder="Search leads" class="min-w-44 flex-1" maxlength="120" />
+        <select v-model="filters.view" aria-label="Lead view" class="rounded border-outline-gray-2 text-sm">
+          <option v-for="[id, title] in visibleViews" :key="id" :value="id">{{ title }}{{ data?.counts?.[id] != null ? ` (${data.counts[id]})` : '' }}</option>
+        </select>
+        <select v-model="filters.sort" aria-label="Sort leads" class="rounded border-outline-gray-2 text-sm">
+          <option value="updated">Recently updated</option><option value="newest">Newest enquiry</option>
+          <option value="name">Applicant name</option><option value="due">Follow-up time</option>
+        </select>
+        <Button variant="outline" icon-left="lucide-list-filter" :aria-expanded="advanced" @click="advanced = !advanced">Filters</Button>
+        <div class="flex" role="group" aria-label="Lead layout">
+          <Button :variant="mode === 'table' ? 'solid' : 'ghost'" :aria-pressed="mode === 'table'" @click="mode = 'table'">Table</Button>
+          <Button :variant="mode === 'board' ? 'solid' : 'ghost'" :aria-pressed="mode === 'board'" @click="mode = 'board'">Pipeline</Button>
+        </div>
+      </div>
+      <div v-if="advanced" class="grid gap-3 border-y border-outline-gray-1 py-3 sm:grid-cols-3 lg:grid-cols-5">
+        <label class="grid gap-1 text-sm">Stage<select v-model="filters.stage" class="min-w-0 rounded border-outline-gray-2 text-sm"><option value="">All stages</option><option v-for="stage in stages" :key="stage" :value="stage">{{ stageLabels[stage] || stage }}</option></select></label>
+        <label class="grid gap-1 text-sm">Priority<select v-model="filters.priority" class="min-w-0 rounded border-outline-gray-2 text-sm"><option value="">Any priority</option><option>Normal</option><option>High</option></select></label>
+        <label v-for="[key, title] in [['programme', 'Programme'], ['intake', 'Intake'], ['source', 'Enquiry source'], ['city', 'Location'], ['campus', 'Preferred campus']]" :key="key" class="grid min-w-0 gap-1 text-sm">{{ title }}<TextInput v-model="filters[key]" maxlength="120" /></label>
+        <label v-if="boot.is_manager" class="grid min-w-0 gap-1 text-sm">Counsellor email<TextInput v-model="filters.owner" type="email" maxlength="140" /></label>
+        <label class="grid gap-1 text-sm">Enquiry from<input v-model="filters.start" type="date" class="min-w-0 rounded border-outline-gray-2 text-sm" /></label>
+        <label class="grid gap-1 text-sm">Enquiry through<input v-model="filters.end" type="date" class="min-w-0 rounded border-outline-gray-2 text-sm" /></label>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <Button v-for="view in saved" :key="view.label" size="sm" variant="outline" @click="applyView(view)">{{ view.label }}</Button>
+        <Button size="sm" variant="ghost" icon-left="lucide-bookmark" @click="label = ''; error = ''; modal = 'save'">Save view</Button>
+        <Button v-if="saved.length" size="sm" variant="ghost" @click="label = saved[0].label; error = ''; modal = 'delete'">Manage saved views</Button>
+        <details v-if="mode === 'table'" class="relative ml-auto text-sm">
+          <summary class="cursor-pointer rounded p-1.5 font-medium">Columns</summary>
+          <div class="absolute right-0 z-10 grid w-40 gap-2 rounded-8 border border-outline-gray-2 bg-white p-3 shadow-lg">
+            <label v-for="(name, key) in columns" :key="key" class="flex items-center gap-2"><input v-model="shown" type="checkbox" :value="key" />{{ name }}</label>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <Alert v-if="error && !modal" :title="error" theme="red" role="alert" />
+    <div v-if="boot.is_manager && rows.length" class="flex flex-wrap items-center gap-3 text-sm">
+      <label class="flex items-center gap-2"><input type="checkbox" :disabled="loading" :checked="selected.length === rows.length" :indeterminate="selected.length > 0 && selected.length < rows.length" @change="selected = $event.target.checked ? rows.map(row => row.name) : []" />Select this page</label>
+      <span v-if="selected.length" role="status">{{ selected.length }} selected</span>
+      <Button size="sm" variant="outline" :disabled="!selected.length || loading" @click="emit('distribute', [...selected])">Distribute leads</Button>
+      <Button size="sm" variant="outline" :disabled="!selected.length || loading" @click="stageChange = { stage: '' }; lostReason = ''; modal = 'stage'">Change stage</Button>
+    </div>
+
+    <section :aria-busy="loading" class="min-w-0">
+      <div v-if="loading && !data" aria-label="Loading leads" class="grid gap-3 rounded-8 border border-outline-gray-2 p-4">
+        <div v-for="n in 4" :key="n" class="h-9 animate-pulse rounded bg-surface-gray-2" />
+      </div>
+      <p v-else-if="!rows.length && mode === 'table'" class="rounded-8 border border-outline-gray-2 p-10 text-center text-ink-gray-6">No leads match these filters.</p>
+      <div v-else-if="mode === 'table'" class="workspace-table rounded-8 border border-outline-gray-2">
+        <table>
+          <thead><tr><th v-if="boot.is_manager"><span class="sr-only">Selection</span></th><th>Applicant</th><th v-for="key in shown" :key="key">{{ columns[key] }}</th></tr></thead>
+          <tbody>
+            <tr v-for="row in rows" :key="row.name" :class="{ 'bg-surface-gray-1': selected.includes(row.name) }">
+              <td v-if="boot.is_manager"><input type="checkbox" :checked="selected.includes(row.name)" :disabled="loading" :aria-label="`Select ${row.lead_name}`" @change="select(row.name, $event.target.checked)" /></td>
+              <td><RouterLink :to="{ name: 'lead', params: { id: row.name } }" class="font-semibold hover:underline">{{ row.lead_name }}</RouterLink></td>
+              <td v-for="key in shown" :key="key">
+                <Badge v-if="key === 'stage'" :label="stageLabels[row.uc_stage] || row.uc_stage || 'New'" :theme="tone(row.uc_stage)" />
+                <template v-else>{{ cell(row, key) }}</template>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-else class="grid auto-cols-[minmax(13rem,1fr)] grid-flow-col gap-3 overflow-x-auto pb-3" aria-label="Admissions pipeline">
+        <section v-for="stage in stages" :key="stage" class="min-h-52 rounded-8 border bg-surface-gray-1 p-2.5"
+          :class="dragTarget === stage ? 'border-blue-500' : 'border-outline-gray-2'"
+          @dragover.prevent="dragTarget = stage" @drop.prevent="drop(stage)">
+          <h2 class="flex min-h-8 items-center justify-between gap-2 px-1 pb-2 text-sm font-semibold">
+            {{ stageLabels[stage] || stage }} <span class="text-xs tabular-nums text-ink-gray-6">{{ rows.filter(row => (row.uc_stage || 'New') === stage).length }}</span>
+          </h2>
+          <article v-for="row in rows.filter(item => (item.uc_stage || 'New') === stage)" :key="row.name" :draggable="!loading && !saving"
+            class="mb-2 grid gap-2 rounded-8 border border-outline-gray-2 bg-white p-3"
+            @dragstart="dragging = row.name; $event.dataTransfer.setData('text/plain', row.name); $event.dataTransfer.effectAllowed = 'move'"
+            @dragend="dragging = ''; dragTarget = ''">
+            <div class="flex items-start justify-between gap-1">
+              <RouterLink :to="{ name: 'lead', params: { id: row.name } }" class="break-words text-sm font-semibold hover:underline">{{ row.lead_name }}</RouterLink>
+              <input v-if="boot.is_manager" type="checkbox" :checked="selected.includes(row.name)" :disabled="loading" :aria-label="`Select ${row.lead_name}`" @change="select(row.name, $event.target.checked)" />
+            </div>
+            <p class="break-words text-sm text-ink-gray-6">{{ row.uc_programme || 'Programme unset' }}</p>
+            <p v-if="row.uc_priority === 'High'" class="text-xs font-medium">High priority</p>
+            <select :aria-label="`Move ${row.lead_name} to stage`" :disabled="saving || loading" class="w-full rounded border-outline-gray-2 text-xs"
+              @change="requestStage(row, $event.target.value); $event.target.value = ''">
+              <option value="">Move to stage</option><option v-for="target in stages.filter(item => item !== stage)" :key="target" :value="target">{{ stageLabels[target] || target }}</option>
+            </select>
+          </article>
+        </section>
+      </div>
+    </section>
+    <footer class="flex flex-wrap items-center justify-between gap-2 text-sm text-ink-gray-6">
+      <span role="status">{{ rows.length ? `Showing ${offset + 1}–${offset + rows.length}` : '0 enquiries' }}</span>
+      <div class="flex gap-2"><Button variant="ghost" :disabled="loading || !offset" @click="paginate(-1)">Previous</Button><Button variant="ghost" :disabled="loading || !data?.has_more" @click="paginate(1)">Next</Button></div>
+    </footer>
+
+    <Dialog :open="!!modal" :dismissible="!saving" :title="{ stage: 'Change admission stage', save: 'Save lead view', delete: 'Remove saved view', import: 'Import fictional leads' }[modal]" @update:open="open => !open && (modal = '')">
+      <form class="grid gap-3" @submit.prevent="modal === 'stage' ? applyStage() : modal === 'import' ? importRows(!!csvPreview) : viewAction(modal === 'delete')">
+        <Alert v-if="error" :title="error" theme="red" role="alert" />
+        <template v-if="modal === 'stage'">
+          <p class="text-sm text-ink-gray-6">{{ stageChange?.row ? stageChange.row.lead_name : `${selected.length} selected enquiries` }}</p>
+          <select v-if="!stageChange?.row" v-model="stageChange.stage" :disabled="saving" required aria-label="Target stage" class="rounded border-outline-gray-2 text-sm"><option value="">Choose a stage</option><option v-for="stage in stages" :key="stage" :value="stage">{{ stageLabels[stage] || stage }}</option></select>
+          <label v-if="stageChange?.stage === 'Not interested'" class="grid gap-1 text-sm">Reason<select v-model="lostReason" required class="rounded border-outline-gray-2 text-sm"><option value="">Choose a reason</option><option v-for="reason in boot.lost_reasons" :key="reason">{{ reason }}</option></select></label>
+        </template>
+        <TextInput v-if="modal === 'save'" v-model="label" label="View name" required maxlength="60" />
+        <select v-if="modal === 'delete'" v-model="label" required aria-label="Saved view" class="rounded border-outline-gray-2 text-sm"><option v-for="view in saved" :key="view.label">{{ view.label }}</option></select>
+        <template v-if="modal === 'import'">
+          <p class="text-sm">Use <code>first_name,programme,phone</code> headers. Optional columns are <code>last_name,email,city,cycle,source</code>. Up to 100 fictional enquiries.</p>
+          <input type="file" accept=".csv,text/csv" aria-label="Lead CSV file" @change="csvPreview = null; csvText = ''; $event.target.files[0]?.text().then(text => csvText = text)" />
+          <div v-if="csvPreview" class="max-h-48 overflow-auto rounded border border-outline-gray-2">
+            <div v-for="row in csvPreview" :key="row.row" class="border-b border-outline-gray-1 px-3 py-2 text-sm">{{ row.name }} <span v-if="row.duplicates">· {{ row.duplicates }} possible matches</span></div>
+          </div>
+        </template>
+        <div class="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="outline" :disabled="saving" @click="modal = ''">Cancel</Button>
+          <Button type="submit" variant="solid" :loading="saving" :disabled="modal === 'import' && !csvText">
+            {{ modal === 'stage' ? 'Confirm stage' : modal === 'save' ? 'Save view' : modal === 'delete' ? 'Remove view' : csvPreview ? 'Confirm import' : 'Preview import' }}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  </div>
+</template>

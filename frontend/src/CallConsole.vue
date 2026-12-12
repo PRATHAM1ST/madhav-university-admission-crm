@@ -5,7 +5,7 @@ import ReferencePanel from './ReferencePanel.vue'
 import { call, callDuration, date, plain, tone } from './api'
 import { callDrafts } from './leadWorkspace'
 
-const props = defineProps({ lead: Object, initial: Object, blocked: String, outcomes: Array, stages: Array,
+const props = defineProps({ lead: Object, initial: Object, blocked: String, outcomes: Array, stages: Array, lostReasons: Array,
   device: String, agent: String, recipient: String, endpoint: String })
 const emit = defineEmits(['close', 'changed', 'shared'])
 const record = ref(props.initial)
@@ -28,7 +28,8 @@ const options = [
 const preConnection = ['Queued', 'Dispatching', 'Accepted', 'Ringing']
 const final = ['Completed', 'No Answer', 'Busy', 'Failed']
 const canWrap = computed(() => final.includes(record.value?.state) && !!record.value?.call_log && !!record.value?.lead && !record.value?.outcome)
-const canSave = computed(() => canWrap.value && draft.outcome && (draft.outcome !== 'Callback requested' || draft.followUp))
+const canSave = computed(() => canWrap.value && draft.outcome && (draft.outcome !== 'Callback requested' || draft.followUp)
+  && (draft.stage !== 'Not interested' || draft.lostReason))
 const active = computed(() => record.value?.state === 'In Progress')
 const waiting = computed(() => preConnection.includes(record.value?.state))
 const incoming = computed(() => record.value?.direction === 'Incoming')
@@ -111,6 +112,7 @@ const save = perform(async () => {
     name: record.value.call_log, outcome: draft.outcome, note: draft.note,
     follow_up: draft.followUp ? draft.followUp.replace('T', ' ') : null,
     stage: draft.stage || null, next_action: draft.nextAction,
+    lost_reason: draft.stage === 'Not interested' ? draft.lostReason : null,
   }, true)
   callDrafts.delete(record.value.id || draftKey)
   emit('changed', 'Call summary saved')
@@ -210,6 +212,9 @@ onUnmounted(() => {
             <FormControl v-model="draft.followUp" label="Follow-up time (IST)" type="datetime-local" />
             <label class="grid gap-2 text-sm font-medium">Update admission stage
               <Select v-model="draft.stage" :options="[{ label: 'Keep current stage', value: '' }, ...stages]" />
+            </label>
+            <label v-if="draft.stage === 'Not interested'" class="grid gap-2 text-sm font-medium">Closed enquiry reason
+              <Select v-model="draft.lostReason" :options="lostReasons" />
             </label>
             <FormControl v-model="draft.nextAction" label="Next action" maxlength="160" />
           </template>
