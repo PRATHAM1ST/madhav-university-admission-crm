@@ -8,6 +8,7 @@ import {
 import LeadDetail from './LeadDetail.vue'
 import LeadTable from './LeadTable.vue'
 import LeadsPage from './LeadsPage.vue'
+import CounsellorDashboard from './CounsellorDashboard.vue'
 import CallConsole from './CallConsole.vue'
 import CallHistory from './CallHistory.vue'
 import DistributionDialog from './DistributionDialog.vue'
@@ -34,6 +35,9 @@ const modal = ref(null)
 const menu = ref(false)
 const data = ref(null)
 const leadListRevision = ref(0)
+const productivityRevision = ref(0)
+const recentLeads = ref([])
+const recentIds = ref([])
 const offset = ref(0)
 const distribution = ref(null)
 const consoleCall = ref(null)
@@ -43,10 +47,10 @@ const performanceRevision = ref(0)
 const referenceRevision = ref(0)
 const referenceLead = ref('')
 const availableNav = computed(() => navigation
-  .filter(([id]) => !['today', 'analytics'].includes(id))
+  .filter(([id]) => id !== 'analytics' && (id !== 'today' || !boot.value?.is_manager))
   .filter(item => !item[3] || boot.value?.is_manager)
   .map(item => item[0] === 'performance' ? [item[0], boot.value?.is_manager ? 'Team performance' : 'My performance', item[2]] : item))
-const pageTitle = computed(() => page.value === 'lead' ? data.value?.lead?.lead_name || 'Enquiry' : availableNav.value.find(x => x[0] === page.value)?.[1] || 'Leads')
+const pageTitle = computed(() => page.value === 'lead' ? data.value?.lead?.lead_name || 'Enquiry' : availableNav.value.find(x => x[0] === page.value)?.[1] || (page.value === 'task' ? 'Follow-up' : 'Leads'))
 const rows = computed(() => data.value?.items || [])
 let pageRequest
 let feedbackTimer
@@ -63,8 +67,13 @@ function notify(message, theme = 'green') {
 
 function go(destination) {
   menu.value = false
+  if (typeof destination === 'object') return router.push(destination)
   const [name, id] = destination.split('/')
   return router.push({ name, ...(id ? { params: { id } } : {}) })
+}
+
+function openLeadPanel({ lead, panel }) {
+  go({ name: 'lead', params: { id: lead }, query: { panel } })
 }
 
 function focusWorkspace() {
@@ -79,8 +88,12 @@ function route() {
   }
   const requestedPage = currentRoute.name === 'campaign' ? 'campaigns' : currentRoute.name
   const id = currentRoute.params.id
-  page.value = requestedPage === 'lead' && id ? 'lead' : availableNav.value.some(x => x[0] === requestedPage) ? requestedPage : 'leads'
+  const previousPage = page.value
+  const previousLead = leadId.value
+  page.value = ['lead', 'task'].includes(requestedPage) && id ? requestedPage
+    : availableNav.value.some(x => x[0] === requestedPage) ? requestedPage : 'leads'
   leadId.value = page.value === 'lead' ? id : ''
+  if (page.value === 'lead' && previousPage === 'lead' && previousLead === leadId.value) return
   offset.value = 0
   data.value = null
   distribution.value = null
@@ -108,16 +121,33 @@ async function load({ quiet = false } = {}) {
     }
     else if (page.value === 'conversations') result = await read('communication_log', { channel: 'Messages' })
     else if (page.value === 'calls') result = await read('calls.history')
-    else if (page.value === 'followups') result = await read('list_leads', { followups: 1, offset: offset.value })
+    else if (page.value === 'followups' && boot.value.is_manager) result = await read('list_leads', { followups: 1, offset: offset.value })
+    else if (['today', 'followups', 'task'].includes(page.value)) {
+      productivityRevision.value++
+      if (page.value === 'today' && recentIds.value.length) {
+        const recent = await read('lead_workspace.recent_leads', { names: JSON.stringify(recentIds.value) })
+        if (pageRequest === request) recentLeads.value = recent
+      }
+    }
     else if (page.value === 'performance') performanceRevision.value++
     else if (page.value === 'reference') referenceRevision.value++
     else if (page.value === 'campaigns') result = await read('campaigns.list_campaigns')
     else if (page.value === 'providers') result = await read('provider_health')
-    if (pageRequest === request) data.value = result
+    if (pageRequest === request) {
+      data.value = result
+      if (page.value === 'lead' && result?.lead) {
+        const { name } = result.lead
+        recentIds.value = [name, ...recentIds.value.filter(id => id !== name)].slice(0, 8)
+        try { sessionStorage.setItem('uc-recent-ids:' + boot.value.user, JSON.stringify(recentIds.value)) } catch { /* optional storage */ }
+      }
+    }
   } catch (err) {
     if (pageRequest === request && !request.signal.aborted) {
       error.value = err.message
-      if (page.value === 'lead') data.value = null
+      if (page.value === 'lead') {
+        data.value = null
+        recentLeads.value = recentLeads.value.filter(row => row.name !== leadId.value)
+      }
     }
   } finally {
     if (pageRequest === request) busy.value = false
@@ -130,6 +160,7 @@ onMounted(async () => {
   busy.value = true
   try {
     boot.value = await call('bootstrap')
+    try { recentIds.value = JSON.parse(sessionStorage.getItem('uc-recent-ids:' + boot.value.user)) || [] } catch { /* optional storage */ }
     route()
     pollActiveCall()
     callTimer = setInterval(pollActiveCall, 4500)
@@ -266,6 +297,14 @@ async function leadAction(action, target) {
   const lead = leadId.value
   const event_key = crypto.randomUUID()
   try {
+    if (action === 'schedule') {
+      openDialog('Schedule follow-up', null, [
+        { key: 'kind', label: 'Type', type: 'select', value: 'Follow-up', options: ['Follow-up', 'Callback', 'Appointment', 'Application deadline', 'Missing documents'] },
+        { key: 'due', label: 'Due date and time (IST)', type: 'datetime-local', required: true },
+        { key: 'priority', label: 'Priority', type: 'select', value: 'Medium', options: ['High', 'Medium', 'Low'] },
+        { key: 'notes', label: 'Notes', type: 'textarea' },
+      ], 'Save follow-up', values => mutate('productivity.create_task', { lead, ...values, request_key: event_key }, 'Follow-up scheduled'))
+    }
     if (action === 'note') openDialog('Save a counselling note', 'Set a follow-up time to create an assigned reminder.', [
       { key: 'content', label: 'Counselling note', type: 'textarea', required: true },
       { key: 'follow_up', label: 'Follow-up time (IST)', type: 'datetime-local' },
@@ -299,7 +338,9 @@ async function leadAction(action, target) {
       await mutate('sms.retry', { name: target.name }, 'SMS retry queued for simulation')
       followReceipt(lead)
     }
-    if (action === 'complete') await mutate('complete_task', { name: target.name }, 'Follow-up completed')
+    if (action === 'complete') openDialog('Complete follow-up', null, [
+      { key: 'outcome', label: 'Outcome', type: 'textarea', maxlength: 500 },
+    ], 'Complete task', values => mutate('complete_task', { name: target.name, ...values }, 'Follow-up completed'))
     if (action === 'reassign') {
       const team = await call('team_members')
       openDialog('Reassign enquiry', 'Open follow-ups move with the enquiry.', [
@@ -418,9 +459,12 @@ async function signOut() {
             <header><h1 class="text-2xl font-semibold">Reference library</h1><p class="mt-1.5 text-ink-gray-6">Find programme details, shared guidance and your personal notes.</p></header>
             <ReferencePanel :manager="boot.is_manager" :revision="referenceRevision" />
           </div>
+          <CounsellorDashboard v-else-if="page === 'today' || page === 'task' || (page === 'followups' && !boot.is_manager)"
+            :tasks-only="page !== 'today'" :task-id="page === 'task' ? currentRoute.params.id : ''"
+            :recent-leads="recentLeads" :revision="productivityRevision" @open-lead="openLeadPanel" @open-performance="go('performance')" />
           <LeadsPage v-else-if="page === 'leads'" :boot="boot" :revision="leadListRevision" :initial-filters="currentRoute.query" @new="newLead" @distribute="distribution = $event" @notice="notify" />
           <div v-else-if="busy && !data && page !== 'workflow'" class="grid place-items-center py-24"><Spinner class="size-5" /></div>
-          <LeadDetail v-else-if="page === 'lead' && data" :key="leadId" :data="data" :boot="boot" :sending="sending" @action="leadAction" @send="sendMessage" @refresh="refreshCommunication" @templates="refreshTemplates" @update="updateLead" />
+          <LeadDetail v-else-if="page === 'lead' && data" :key="leadId" :initial-panel="currentRoute.query.panel" :data="data" :boot="boot" :sending="sending" @action="leadAction" @send="sendMessage" @refresh="refreshCommunication" @templates="refreshTemplates" @update="updateLead" />
           <div v-else-if="page === 'followups' && data" class="mx-auto grid max-w-screen-xl gap-5">
             <header><h1 class="text-2xl font-semibold">Scheduled follow-ups</h1><p class="mt-1.5 text-ink-gray-6">Open follow-ups in due order. All times are in IST.</p></header>
             <section class="rounded-8 border border-outline-gray-2">
@@ -450,7 +494,7 @@ async function signOut() {
     <CallConsole v-if="consoleCall" :key="consoleCall.initial?.id || consoleCall.lead?.name" v-bind="consoleCall" @close="consoleCall = null" @changed="callChanged" @shared="refreshCommunication" />
     <Dialog v-if="referenceLead" :open="true" title="Counselling reference" size="3xl" @update:open="open => !open && (referenceLead = '')">
       <div class="max-h-[65dvh] overflow-y-auto">
-        <ReferencePanel :lead-id="referenceLead" allow-interest @queued="refreshCommunication(referenceLead)" @interest="load({ quiet: true })" />
+        <ReferencePanel :lead-id="referenceLead" allow-interest @queued="refreshCommunication(referenceLead)" @interest="load({ quiet: true })" @note-saved="load({ quiet: true })" />
       </div>
     </Dialog>
     <div v-if="feedback" class="fixed bottom-4 right-4 z-50 w-[min(24rem,calc(100vw-2rem))] shadow-lg" role="status"><Alert :theme="feedback.theme" :title="feedback.message" /></div>

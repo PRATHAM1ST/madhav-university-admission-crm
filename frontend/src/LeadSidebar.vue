@@ -88,10 +88,10 @@ async function reviewDuplicate(name) {
       </div>
     </section>
     <section id="lead-tasks" class="lead-section" tabindex="-1" aria-labelledby="lead-tasks-title">
-      <div class="lead-section-heading"><h2 id="lead-tasks-title">Follow-ups</h2><Button size="sm" variant="ghost" icon-left="lucide-plus" @click="action('note')">Schedule</Button></div>
+      <div class="lead-section-heading"><h2 id="lead-tasks-title">Follow-ups</h2><Button size="sm" variant="ghost" icon-left="lucide-plus" @click="action('schedule')">Schedule</Button></div>
       <p v-if="!tasks.length" class="lead-section-empty">No open follow-ups.</p>
       <div v-for="task in tasks" :key="task.name" class="dock-row">
-        <div class="min-w-0 break-words text-sm">{{ plain(task.description) }}<p class="mt-1 text-xs text-ink-gray-6">{{ date(task.uc_due_at || task.date, true) }}</p></div>
+        <div class="min-w-0 break-words text-sm"><RouterLink :to="{ name: 'task', params: { id: task.name } }" class="hover:underline">{{ plain(task.description) }}</RouterLink><p class="mt-1 text-xs text-ink-gray-6">{{ date(task.uc_due_at || task.date, true) }}</p></div>
         <Button class="shrink-0" variant="ghost" icon="lucide-check" aria-label="Mark follow-up done" @click="action('complete', task)" />
       </div>
       <Button v-if="detail.tasks.length > 3" size="sm" variant="ghost" class="mt-2" :aria-expanded="showAllTasks" @click="showAllTasks = !showAllTasks">{{ showAllTasks ? 'Show fewer' : `Show all ${detail.tasks.length} follow-ups` }}</Button>

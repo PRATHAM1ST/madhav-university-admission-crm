@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onUnmounted, provide, ref, shallowRef, toRef } from 'vue'
+import { computed, onMounted, onUnmounted, provide, ref, shallowRef, toRef, watch } from 'vue'
 import { Avatar, Badge, Button, Icon } from 'frappe-ui'
 import { DockviewVue, themeLight } from 'dockview-vue'
 import 'dockview-vue/dist/styles/dockview.css'
@@ -11,7 +11,7 @@ import { call, tone } from './api'
 import { layouts, panelTitles, workspaceContext } from './leadWorkspace'
 
 defineOptions({ components: { LeadPanel } })
-const props = defineProps({ data: Object, boot: Object, sending: Boolean })
+const props = defineProps({ data: Object, boot: Object, sending: Boolean, initialPanel: String })
 const emit = defineEmits(['action', 'update', 'send', 'refresh', 'templates'])
 const lead = computed(() => props.data.lead)
 provide(workspaceContext, {
@@ -37,6 +37,8 @@ let generation = 0
 if (!layouts.has(user)) layouts.set(user, { value: undefined, saving: Promise.resolve() })
 const saved = layouts.get(user)
 desktopQuery.addEventListener('change', onResize)
+onMounted(() => props.initialPanel && goToSection(props.initialPanel))
+watch(() => props.initialPanel, panel => panel && goToSection(panel), { flush: 'post' })
 
 function onResize(event) {
   desktop.value = event.matches
@@ -114,6 +116,7 @@ async function onReady({ api }) {
     api.onDidActivePanelChange(trackActive),
     api.onDidMaximizedGroupChange(trackActive),
   ]
+  if (props.initialPanel && Object.hasOwn(panelTitles, props.initialPanel)) showPanel(props.initialPanel)
 }
 
 function persist() {
@@ -225,7 +228,7 @@ function maximize() {
       </section>
       <section class="lead-section lead-reference" aria-labelledby="lead-reference-title">
         <div class="lead-section-heading"><h2 id="lead-reference-title">Reference library</h2></div>
-        <ReferencePanel :lead-id="lead.name" allow-interest @queued="emit('refresh', lead.name)" @interest="emit('refresh', lead.name)" />
+        <ReferencePanel :lead-id="lead.name" allow-interest @queued="emit('refresh', lead.name)" @interest="emit('refresh', lead.name)" @note-saved="emit('refresh', lead.name)" />
       </section>
     </div>
   </div>

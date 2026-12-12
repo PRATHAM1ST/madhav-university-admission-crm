@@ -5,7 +5,7 @@ import WorkspaceDialog from './WorkspaceDialog.vue'
 import { call, tone } from './api'
 
 const props = defineProps({ leadId: String, manager: Boolean, compact: Boolean, allowInterest: Boolean, revision: Number })
-const emit = defineEmits(['queued', 'interest'])
+const emit = defineEmits(['queued', 'interest', 'note-saved'])
 const data = ref(null)
 const personal = ref(null)
 const tab = ref('library')
@@ -181,6 +181,22 @@ function setInterest() {
   })
 }
 
+function editCounsellingNote() {
+  dialog.value = {
+    title: 'Record counselling note', action: 'Save counselling note',
+    fields: [
+      { key: 'discussion', label: 'Applicant questions and discussion', type: 'textarea', maxlength: 1400, required: true },
+      { key: 'outcome', label: 'Counselling outcome', type: 'textarea', maxlength: 300, required: true },
+      { key: 'next_action', label: 'Agreed next action', type: 'textarea', maxlength: 250 },
+    ],
+    submit: async values => {
+      await call('productivity.add_counselling_note', { ...values, lead: props.leadId }, true)
+      notice.value = 'Counselling note saved to lead activity.'
+      emit('note-saved')
+    },
+  }
+}
+
 async function editNote(item) {
   noteDraft.value = item ? { ...item, programme: item.programme || '' } : { title: '', body: '', programme: programme.value || '' }
   notice.value = ''
@@ -251,6 +267,7 @@ function editResource(row) {
       <Button v-if="data && canManage && tab === 'library'" variant="solid" icon-left="lucide-plus" @click="editResource()">Add resource</Button>
       <Button v-if="data && canManage && tab === 'programmes'" variant="solid" icon-left="lucide-plus" @click="editProgramme()">Add programme</Button>
       <Button v-if="data && tab === 'notes' && !noteDraft" variant="outline" icon-left="lucide-plus" @click="editNote()">New personal note</Button>
+      <Button v-if="data && leadId" size="sm" variant="outline" icon-left="lucide-notebook-pen" @click="editCounsellingNote">Counselling note</Button>
     </div>
     <Alert v-if="error" :title="error" theme="red" />
     <Alert v-if="notice" :title="notice" theme="green" role="status" />
@@ -353,6 +370,6 @@ function editResource(row) {
         </div>
       </template>
     </template>
-    <WorkspaceDialog v-if="canManage" :dialog="dialog" @close="dialog = null" @saved="dialog = null" />
+    <WorkspaceDialog v-if="canManage || leadId" :dialog="dialog" @close="dialog = null" @saved="dialog = null" />
   </section>
 </template>

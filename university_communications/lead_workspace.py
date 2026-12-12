@@ -157,6 +157,20 @@ def list_view(offset=0, include_counts=1, **options):
     return {"items": rows[:PAGE_SIZE], "has_more": len(rows) > PAGE_SIZE, "counts": counts}
 
 
+@frappe.whitelist()
+def recent_leads(names):
+    require_staff()
+    names = parse(names)
+    if not isinstance(names, list) or len(names) > 8 or not all(isinstance(name, str) for name in names):
+        frappe.throw("Choose up to eight recent leads.")
+    if not names:
+        return []
+    rows = frappe.get_list("CRM Lead", filters={"name": ["in", names]},
+                           fields=["name", "lead_name", "uc_programme"], limit_page_length=8)
+    by_name = {row.name: row for row in rows}
+    return [by_name[name] for name in dict.fromkeys(names) if name in by_name]
+
+
 def change_stage(doc, stage, previous=None, lost_reason=None):
     if stage not in STAGES:
         frappe.throw("Choose a valid admission stage.")
