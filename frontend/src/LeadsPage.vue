@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Alert, Badge, Button, DatePicker, Checkbox, Dialog, Icon, Popover, Select, Skeleton, TextInput } from 'frappe-ui'
+import { Alert, Badge, Button, Checkbox, DatePicker, Dialog, Icon, Popover, Select, Skeleton, TabButtons, TextInput } from 'frappe-ui'
 import { call, date, tone } from './api'
 
 const props = defineProps({
@@ -20,7 +20,8 @@ const columns = {
   owner: 'Counsellor', intake: 'Intake', priority: 'Priority', campus: 'Campus',
   documents: 'Documents', contact: 'Last contact',
 }
-const searchable = ['search', 'view', 'sort', 'stage', 'priority', 'programme', 'intake', 'source', 'city', 'campus', 'owner', 'start', 'end']
+const advancedKeys = ['stage', 'priority', 'programme', 'intake', 'source', 'city', 'campus', 'owner', 'start', 'end']
+const searchable = ['search', 'view', 'sort', ...advancedKeys]
 const stageLabels = { Application: 'Application started', 'Application Submitted': 'Application submitted', Admitted: 'Admission confirmed', 'Not interested': 'Lost / not interested' }
 const filters = ref({ view: 'all', sort: 'updated', ...routeFilters() })
 const shown = ref(['programme', 'stage', 'source', 'due', 'owner'])
@@ -32,6 +33,8 @@ const offset = ref(0)
 const loading = ref(false)
 const error = ref('')
 const advanced = ref(false)
+const savedMenu = ref(false)
+const activeFilterCount = computed(() => advancedKeys.filter(key => String(filters.value[key] ?? '').trim()).length)
 const saving = ref(false)
 const modal = ref('')
 const label = ref('')
@@ -86,6 +89,10 @@ function routeFilters() {
 
 function filterArgs() {
   return Object.fromEntries(Object.entries(filters.value).filter(([, value]) => value))
+}
+
+function clearAdvancedFilters() {
+  filters.value = Object.fromEntries(Object.entries(filters.value).filter(([key]) => !advancedKeys.includes(key)))
 }
 
 async function load() {
@@ -255,39 +262,59 @@ function cell(row, field) {
     </header>
 
     <div class="grid gap-3 rounded-8 border border-outline-gray-2 p-3">
-      <div class="flex flex-wrap items-center gap-2">
-        <TextInput ref="searchInput" v-model="filters.search" type="search" aria-label="Search leads" placeholder="Search leads" class="min-w-44 flex-1" maxlength="120">
-            <template #prefix><Icon name="lucide-search" class="size-4 text-ink-gray-5" /></template>
-          </TextInput>
-        <Select v-model="filters.view" aria-label="Lead view" :options="viewOptions" />
-        <Select v-model="filters.sort" aria-label="Sort leads" :options="sortOptions" />
-        <Button variant="outline" icon-left="lucide-list-filter" :aria-expanded="advanced" @click="advanced = !advanced">Filters</Button>
-        <div class="flex" role="group" aria-label="Lead layout">
-          <Button :variant="mode === 'table' ? 'solid' : 'ghost'" :aria-pressed="mode === 'table'" @click="mode = 'table'">Table</Button>
-          <Button :variant="mode === 'board' ? 'solid' : 'ghost'" :aria-pressed="mode === 'board'" @click="mode = 'board'">Pipeline</Button>
+      <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Lead controls">
+        <TextInput ref="searchInput" v-model="filters.search" type="search" aria-label="Search leads"
+          placeholder="Search leads" class="w-full min-w-0 sm:max-w-sm sm:flex-1 sm:basis-48" maxlength="120">
+          <template #prefix><Icon name="lucide-search" class="size-4 text-ink-gray-5" /></template>
+        </TextInput>
+        <div class="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+          <Select v-model="filters.view" class="min-w-0 sm:w-44" aria-label="Lead view" :options="viewOptions" />
+          <Select v-model="filters.sort" class="min-w-0 sm:w-40" aria-label="Sort leads" :options="sortOptions" />
         </div>
-      </div>
-      <div v-if="advanced" class="grid gap-3 border-y border-outline-gray-1 py-3 sm:grid-cols-3 lg:grid-cols-5">
-        <Select v-model="filters.stage" label="Stage" :options="[{ value: '', label: 'All stages' }, ...stageOptions]" />
-        <Select v-model="filters.priority" label="Priority" :options="[{ value: '', label: 'Any priority' }, 'Normal', 'High']" />
-        <TextInput v-for="[key, title] in [['programme', 'Programme'], ['intake', 'Intake'], ['source', 'Enquiry source'], ['city', 'Location'], ['campus', 'Preferred campus']]" :key="key" v-model="filters[key]" :label="title" class="min-w-0" maxlength="120" />
-        <TextInput v-if="boot.is_manager" v-model="filters.owner" label="Counsellor email" type="email" class="min-w-0" maxlength="140" />
-        <DatePicker v-model="filters.start" label="Enquiry from" class="min-w-0" />
-        <DatePicker v-model="filters.end" label="Enquiry through" class="min-w-0" />
-      </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <Button v-for="view in saved" :key="view.label" size="sm" variant="outline" @click="applyView(view)">{{ view.label }}</Button>
-        <Button size="sm" variant="ghost" icon-left="lucide-bookmark" @click="label = ''; error = ''; modal = 'save'">Save view</Button>
-        <Button v-if="saved.length" size="sm" variant="ghost" @click="label = saved[0].label; error = ''; modal = 'delete'">Manage saved views</Button>
-        <div v-if="mode === 'table'" class="ml-auto">
-          <Popover align="end">
-            <template #trigger><Button size="sm" variant="ghost" icon-left="lucide-columns-3">Columns</Button></template>
+        <Button :variant="advanced || activeFilterCount ? 'subtle' : 'outline'" icon-left="lucide-list-filter"
+          :aria-expanded="advanced" aria-controls="lead-advanced-filters" @click="advanced = !advanced">
+          {{ activeFilterCount ? 'Filters (' + activeFilterCount + ')' : 'Filters' }}
+        </Button>
+        <Button variant="ghost" icon-left="lucide-bookmark" @click="label = ''; error = ''; modal = 'save'">Save view</Button>
+        <Popover v-if="saved.length" v-model:open="savedMenu" align="start">
+          <template #trigger><Button variant="ghost" icon-right="lucide-chevron-down">Saved views</Button></template>
+          <div class="grid max-h-64 min-w-44 gap-1 overflow-y-auto p-2">
+            <Button v-for="view in saved" :key="view.label" variant="ghost" class="!justify-start"
+              @click="applyView(view); savedMenu = false">{{ view.label }}</Button>
+            <Button variant="ghost" icon-left="lucide-settings-2" class="!justify-start"
+              @click="savedMenu = false; label = saved[0].label; error = ''; modal = 'delete'">Manage saved views</Button>
+          </div>
+        </Popover>
+
+        <div class="flex flex-wrap items-center gap-2 xl:ml-auto" role="group" aria-label="Lead layout">
+          <TabButtons v-model="mode" :options="[{ value: 'table', label: 'Table' }, { value: 'board', label: 'Pipeline' }]" />
+          <Popover v-if="mode === 'table'" align="end">
+            <template #trigger><Button variant="ghost" icon-left="lucide-columns-3">Columns</Button></template>
             <div class="grid min-w-36 gap-2 p-3">
               <Checkbox v-for="(name, key) in columns" :key="key" :label="name" :model-value="shown.includes(key)" @update:model-value="checked => toggleColumn(key, checked)" />
             </div>
           </Popover>
         </div>
       </div>
+
+      <section v-show="advanced" id="lead-advanced-filters" aria-label="Lead filters" class="grid gap-3 border-t border-outline-gray-1 pt-3">
+        <div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+          <Select v-model="filters.stage" label="Stage" placeholder="All stages" class="min-w-0"
+            :options="[{ value: '', label: 'All stages' }, ...stageOptions]" />
+          <Select v-model="filters.priority" label="Priority" placeholder="Any priority" class="min-w-0"
+            :options="[{ value: '', label: 'Any priority' }, 'Normal', 'High']" />
+          <TextInput v-for="[key, title, placeholder] in [
+            ['programme', 'Programme', 'Any programme'], ['intake', 'Intake', 'Any intake'],
+            ['source', 'Enquiry source', 'Any source'], ['city', 'Location', 'Any location'], ['campus', 'Preferred campus', 'Any campus'],
+          ]" :key="key" v-model="filters[key]" :label="title" :placeholder="placeholder" class="min-w-0" maxlength="120" />
+          <TextInput v-if="boot.is_manager" v-model="filters.owner" label="Counsellor email" placeholder="Any counsellor"
+            type="email" class="min-w-0" maxlength="140" />
+          <DatePicker v-model="filters.start" label="Enquiry from" placeholder="Any start date" class="min-w-0" />
+          <DatePicker v-model="filters.end" label="Enquiry through" placeholder="Any end date" class="min-w-0" />
+        </div>
+        <Button v-if="activeFilterCount" variant="ghost" size="sm" icon-left="lucide-x"
+          class="justify-self-start" @click="clearAdvancedFilters">Clear filters</Button>
+      </section>
     </div>
 
     <Alert v-if="error && !modal" :title="error" theme="red" role="alert" />

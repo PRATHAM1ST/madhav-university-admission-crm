@@ -252,9 +252,9 @@ function taskPage(next) {
       <div v-if="!tasksOnly" class="counsellor-summary">
         <Button variant="ghost" v-for="[key, label, icon] in groups" :key="key" type="button" class="workspace-content-button counsellor-filter"
           :aria-pressed="selected === key" @click="selected = key">
-          <Icon :name="icon" class="size-4" />
-          <span>{{ label }}</span>
-          <strong>{{ groupCount(key) }}</strong>
+          <Icon :name="icon" class="size-4 shrink-0" />
+          <span class="min-w-0 break-words text-sm leading-tight">{{ label }}</span>
+          <strong class="tabular-nums">{{ groupCount(key) }}</strong>
         </Button>
       </div>
       <div class="counsellor-columns" :class="{ 'counsellor-columns--single': tasksOnly }">
@@ -351,9 +351,8 @@ function taskPage(next) {
 <style scoped>
 .counsellor-work { display: grid; gap: 1.25rem; }
 .counsellor-work--embedded { gap: .75rem; }
-.counsellor-summary { display: grid; gap: .45rem; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
-.counsellor-filter { @apply !h-auto min-h-10 !justify-start gap-2 rounded-6 border border-outline-gray-2 px-2.5 py-2 text-left; }
-.counsellor-filter strong { margin-left: auto; }
+.counsellor-summary { @apply grid grid-cols-1 gap-2 min-[400px]:grid-cols-2 lg:grid-cols-3; }
+.counsellor-filter { @apply !grid !h-auto min-h-10 min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] !whitespace-normal gap-2 rounded-6 border border-outline-gray-2 px-3 py-2 text-left; }
 .counsellor-filter[aria-pressed="true"] { @apply border-outline-blue-3 bg-surface-blue-2 text-ink-blue-5; }
 .counsellor-columns { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; }
 .counsellor-columns--single { grid-template-columns: minmax(0, 1fr); }
