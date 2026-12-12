@@ -101,7 +101,13 @@ def history(lead=None):
         incoming["reference_docname"] = lead
     intents = frappe.get_list("UC Outbox", filters=filters, fields=INTENT_FIELDS, order_by="creation desc, name desc", limit_page_length=100)
     logs = frappe.get_list("CRM Call Log", filters=incoming, fields=CALL_FIELDS, order_by="start_time desc, name desc", limit_page_length=100)
-    return {"items": call_rows(intents, logs)[:100], "outcomes": OUTCOMES}
+    native_logs = frappe.get_list(
+        "CRM Call Log",
+        filters={"reference_doctype": "CRM Lead", "reference_docname": lead, "telephony_medium": "Exotel", "medium": ["!=", MEDIUM]},
+        fields=["name", "type", "status", "start_time", "creation", "duration"],
+        order_by="start_time desc, creation desc, name desc", limit_page_length=30,
+    ) if lead else []
+    return {"items": call_rows(intents, logs)[:100], "outcomes": OUTCOMES, "native_logs": native_logs}
 
 
 @frappe.whitelist()

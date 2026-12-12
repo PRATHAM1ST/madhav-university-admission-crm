@@ -7,6 +7,7 @@ import uuid
 import frappe
 from frappe.utils import cint, get_datetime, now_datetime
 from university_communications.domain import CHANNELS, LOST_REASONS, SCENARIOS, STAGES, VOICE_SCENARIOS, fingerprint, normalize_phone, render_template, sms_segments
+from university_communications.native import provider_tools
 from university_communications.permissions import require_staff, require_manager, require_lead, is_manager
 from university_communications.policy import audit, current_endpoint, eligibility, endpoint_for, template_fingerprint
 
@@ -46,7 +47,7 @@ def render_for_lead(template, lead):
 @frappe.whitelist()
 def bootstrap():
     require_staff()
-    return {"user": frappe.session.user, "full_name": frappe.db.get_value("User", frappe.session.user, "full_name"), "is_manager": is_manager(), "mode": "Dummy", "stages": STAGES, "lost_reasons": LOST_REASONS, "can_export": is_manager() and frappe.has_permission("CRM Lead", "export"), "site_timezone": frappe.db.get_single_value("System Settings", "time_zone"), "site": frappe.local.site, "realtime_port": cint(frappe.conf.get("uc_realtime_port")), "templates": approved_templates(), "programmes": sorted({x.uc_programme for x in frappe.get_list("CRM Lead", fields=["uc_programme"], limit_page_length=1000) if x.uc_programme})}
+    return {"user": frappe.session.user, "full_name": frappe.db.get_value("User", frappe.session.user, "full_name"), "is_manager": is_manager(), "mode": "Dummy", "stages": STAGES, "lost_reasons": LOST_REASONS, "can_export": is_manager() and frappe.has_permission("CRM Lead", "export"), "site_timezone": frappe.db.get_single_value("System Settings", "time_zone"), "site": frappe.local.site, "realtime_port": cint(frappe.conf.get("uc_realtime_port")), "templates": approved_templates(), "provider_tools": provider_tools(), "programmes": sorted({x.uc_programme for x in frappe.get_list("CRM Lead", fields=["uc_programme"], limit_page_length=1000) if x.uc_programme})}
 
 
 @frappe.whitelist()

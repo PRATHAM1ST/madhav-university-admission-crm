@@ -1,13 +1,13 @@
 <script setup>
 import { computed, inject, ref } from 'vue'
-import { Badge, Button, Icon } from 'frappe-ui'
+import { Badge, Button, Dialog } from 'frappe-ui'
 import { call, date } from './api'
 import { workspaceContext } from './leadWorkspace'
 
-const props = defineProps({ channel: String, endpoint: Object, expanded: Boolean })
-const emit = defineEmits(['edit'])
+const props = defineProps({ channel: String, endpoint: Object })
 const { detail, action } = inject(workspaceContext)
 const showHistory = ref(false)
+const open = ref(false)
 const history = ref([])
 const error = ref('')
 const state = computed(() => props.endpoint?.consent_state || 'Pending verification')
@@ -15,7 +15,7 @@ const theme = computed(() => state.value === 'Granted' ? 'green' : ['Revoked', '
 const revoked = computed(() => state.value === 'Revoked')
 
 function edit(mode) {
-  emit('edit')
+  open.value = false
   action(mode, props.endpoint)
 }
 
@@ -28,14 +28,18 @@ async function toggleHistory() {
 </script>
 
 <template>
-  <section class="channel-consent" :class="{ 'channel-consent-revoked': revoked, 'channel-consent-expanded': expanded }" :aria-label="`${channel} consent`">
-    <component :is="expanded ? 'div' : 'details'">
-      <component :is="expanded ? 'div' : 'summary'" class="flex flex-wrap items-center gap-2 text-sm" :class="{ 'cursor-pointer': !expanded }">
-        <Icon :name="revoked ? 'lucide-shield-off' : 'lucide-shield-check'" class="size-4 shrink-0" />
-        <span class="font-medium">Contact consent</span>
+  <Button type="button" variant="ghost" size="sm" class="shrink-0" :icon-left="revoked ? 'lucide-shield-off' : 'lucide-shield-check'" :aria-label="`Contact consent · ${state}`" :title="`Contact consent · ${state}`" aria-haspopup="dialog" @click="open = true">
+    <span class="inline-flex items-center gap-1.5">
+      <span class="channel-consent-label">Consent</span>
+      <Badge :label="state" :theme="theme" />
+    </span>
+  </Button>
+  <Dialog v-model:open="open" :title="`${channel === 'Voice' ? 'Calling' : channel} contact consent`">
+    <div class="channel-consent">
+      <div class="flex flex-wrap items-center gap-2 text-sm">
+        <span class="font-medium">{{ endpoint?.phone_e164 || 'Recipient unavailable' }}</span>
         <Badge :label="state" :theme="theme" />
-        <span class="ml-auto">{{ endpoint?.phone_e164 || 'Recipient unavailable' }}</span>
-      </component>
+      </div>
       <dl v-if="endpoint" class="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
         <div><dt>Purpose</dt><dd>{{ endpoint.purpose }}</dd></div>
         <div><dt>Recipient verification</dt><dd>{{ endpoint.mapping_status === 'Verified' ? 'Verified' : 'Pending' }}<span v-if="endpoint.verified_at"> · {{ date(endpoint.verified_at, true) }}</span></dd></div>
@@ -58,8 +62,8 @@ async function toggleHistory() {
           <p>{{ row.evidence }} · {{ row.consent_source || 'Recorded evidence' }} · {{ row.recorded_by }}</p>
         </div>
       </div>
-    </component>
-    <p v-if="revoked" class="mt-1 text-xs" role="status">Revoked {{ date(endpoint.consent?.occurred_at, true) }}. New {{ channel === 'Voice' ? 'calls' : 'messages' }} are blocked. Previous activity is available below.</p>
-    <p v-else-if="endpoint?.blocked_reason" class="mt-1 text-xs">{{ endpoint.blocked_reason }}</p>
-  </section>
+      <p v-if="revoked" class="mt-2 text-xs text-ink-red-7" role="status">Revoked {{ date(endpoint.consent?.occurred_at, true) }}. New {{ channel === 'Voice' ? 'calls' : 'messages' }} are blocked.</p>
+      <p v-else-if="endpoint?.blocked_reason" class="mt-2 text-xs">{{ endpoint.blocked_reason }}</p>
+    </div>
+  </Dialog>
 </template>

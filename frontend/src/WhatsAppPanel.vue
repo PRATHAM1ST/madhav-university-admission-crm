@@ -1,9 +1,10 @@
 <script setup>
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { Badge, Button, Dialog, Icon, Select, TextInput, Textarea } from 'frappe-ui'
+import { Button, Dialog, Icon, Select, TextInput, Textarea } from 'frappe-ui'
 import { call, date } from './api'
 import { leadDraft, workspaceContext } from './leadWorkspace'
 import WhatsAppTemplates from './WhatsAppTemplates.vue'
+import NativeWhatsAppTemplates from './NativeWhatsAppTemplates.vue'
 import ChannelConsent from './ChannelConsent.vue'
 
 const props = defineProps({ visible: { type: Boolean, default: true } })
@@ -13,11 +14,6 @@ const endpoint = computed(() => detail.value.endpoints.find(row => row.channel =
 const draft = computed(() => leadDraft(lead.value.name, 'WhatsApp'))
 const templates = computed(() => boot.value.templates.filter(row => row.channel === 'WhatsApp'))
 const template = computed(() => templates.value.find(row => row.name === draft.value.template))
-const consentState = computed(() => endpoint.value?.consent_state || 'Pending verification')
-const consentTheme = computed(() => {
-  if (consentState.value === 'Granted') return 'green'
-  return ['Revoked', 'Suppressed'].includes(consentState.value) ? 'red' : 'amber'
-})
 const canSend = computed(() => !!endpoint.value && !endpoint.value.blocked_reason
   && (draft.value.template ? !!template.value : endpoint.value.reply_window_open
     && (!!draft.value.reply.trim() || !!draft.value.attachment)))
@@ -38,8 +34,9 @@ const dialog = ref('')
 const templateChoice = ref('')
 const activeMessage = ref(null)
 const dialogTitles = {
-  consent: 'WhatsApp contact consent', template: 'Approved WhatsApp templates', options: 'Message tools',
+  template: 'Approved WhatsApp templates', options: 'Message tools',
   review: 'Review WhatsApp templates', message: 'Message actions', reaction: 'React to message',
+  nativeTemplates: 'Frappe WhatsApp templates',
 }
 const preview = computed(() => templates.value.find(row => row.name === templateChoice.value))
 const previewText = computed(() => preview.value?.body
@@ -226,30 +223,25 @@ function submit() {
 </script>
 
 <template>
-  <section class="wa-panel" aria-label="WhatsApp conversation">
-    <header class="wa-header">
-      <div class="wa-header-main">
-        <div class="min-w-0">
-          <h3 class="text-base font-semibold">WhatsApp conversation</h3>
-          <p class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-gray-6">
-            <span v-if="endpoint?.phone_e164">{{ endpoint.phone_e164 }}</span>
-            <span :class="{ 'text-ink-blue-link': endpoint?.reply_window_open }">{{ endpoint?.reply_window_open ? `Replies open until ${date(endpoint.reply_window_ends, true)}` : 'Approved templates only' }}</span>
-          </p>
+  <section class="channel-panel" aria-label="WhatsApp conversation">
+    <header class="channel-header">
+      <div class="channel-toolbar">
+        <div class="channel-recipient">
+          <span class="font-medium">{{ endpoint?.phone_e164 || 'Recipient unavailable' }}</span>
+          <span class="text-xs text-ink-gray-6" :class="{ 'text-ink-blue-link': endpoint?.reply_window_open }">{{ endpoint?.reply_window_open ? `Replies open until ${date(endpoint.reply_window_ends, true)}` : 'Approved templates only' }}</span>
         </div>
-        <div class="wa-header-actions">
+        <div class="channel-actions">
           <Button v-if="unread && !query && lastIncoming" variant="ghost" size="sm" @click="markRead">Mark {{ unread }} read</Button>
           <Button variant="ghost" size="sm" icon="lucide-search" aria-label="Search messages" title="Search messages" :aria-expanded="searchOpen" @click="toggleSearch" />
-          <Button variant="outline" size="sm" type="button" class="workspace-content-button wa-consent-trigger" :aria-label="`Contact consent · ${consentState}`" @click="dialog = 'consent'">
-            <Icon name="lucide-shield-check" class="size-3.5" /><span>Consent</span><Badge :label="consentState" :theme="consentTheme" />
-          </Button>
+          <ChannelConsent channel="WhatsApp" :endpoint="endpoint" />
         </div>
       </div>
       <div v-if="searchOpen" class="wa-search">
         <TextInput ref="searchInput" class="min-w-0 flex-1" v-model="query" type="search" aria-label="Search WhatsApp history" placeholder="Search messages" @keydown.esc.stop="toggleSearch" />
         <Button variant="ghost" size="sm" icon="lucide-x" aria-label="Close search" @click="toggleSearch" />
       </div>
-      <p v-if="endpoint?.blocked_reason" class="wa-notice" role="status">{{ endpoint.blocked_reason }}</p>
-      <p v-if="problem" role="alert" class="wa-notice">{{ problem }}</p>
+      <p v-if="endpoint?.blocked_reason" class="channel-notice" role="status">{{ endpoint.blocked_reason }}</p>
+      <p v-if="problem" role="alert" class="channel-notice">{{ problem }}</p>
     </header>
     <div ref="scroll" class="wa-conversation" aria-label="Message history" @scroll.passive="rememberScroll">
       <Button v-if="before" class="mx-auto" variant="outline" :loading="loading" @click="load(true)">Load older</Button>
@@ -306,9 +298,9 @@ function submit() {
         </Button>
       </div>
     </form>
-    <Dialog :open="!!dialog" :title="dialogTitles[dialog]" :size="['template', 'review'].includes(dialog) ? 'lg' : 'md'" @update:open="open => !open && (dialog = '')">
-      <ChannelConsent v-if="dialog === 'consent'" channel="WhatsApp" :endpoint="endpoint" expanded @edit="dialog = ''" />
-      <div v-else-if="dialog === 'template'" class="grid gap-3">
+    <Dialog :open="!!dialog" :title="dialogTitles[dialog]" :size="['template', 'review', 'nativeTemplates'].includes(dialog) ? 'lg' : 'md'" @update:open="open => !open && (dialog = '')">
+      <div v-if="dialog === 'template'" class="grid gap-3">
+        <Button v-if="boot.provider_tools?.whatsapp_templates" type="button" size="sm" variant="ghost" class="w-fit" icon-left="lucide-file-text" @click="dialog = 'nativeTemplates'">Browse Frappe templates</Button>
         <Select v-model="templateChoice" aria-label="WhatsApp template" :options="[{ label: 'Choose an approved template', value: '' }, ...templates.map(row => ({ label: row.title, value: row.name }))]" />
         <div v-if="preview" class="wa-template-preview" aria-label="Template preview">
           <strong v-if="preview.header_text">{{ preview.header_text }}</strong>
@@ -317,6 +309,7 @@ function submit() {
           <p v-if="preview.quick_reply_buttons" class="text-xs text-ink-gray-6">{{ preview.quick_reply_buttons.split('\n').join(' · ') }}</p>
         </div>
       </div>
+      <NativeWhatsAppTemplates v-else-if="dialog === 'nativeTemplates'" :accounts="boot.provider_tools?.whatsapp_accounts" />
       <div v-else-if="dialog === 'options'" class="wa-action-list">
         <template v-if="canReply && !draft.template && !draft.attachment">
           <h4 class="mb-1 text-sm font-medium text-ink-gray-6">Quick replies</h4>

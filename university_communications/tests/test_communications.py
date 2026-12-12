@@ -5,7 +5,7 @@ import uuid
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime
-from university_communications import activity, api, assignments, calls, campaigns, consent, sms, whatsapp, whatsapp_media
+from university_communications import activity, api, assignments, calls, campaigns, consent, native, sms, whatsapp, whatsapp_media
 from university_communications.dispatch import dispatch_intent, sweep
 from university_communications.events import apply_receipt, emit_dummy_receipt
 from university_communications.install import seed_configuration
@@ -258,6 +258,68 @@ class TestCommunications(FrappeTestCase):
         apply_receipt(name, "Completed", self.prefix)
         self.assertEqual(frappe.db.get_value("CRM Call Log", call, "status"), "Completed")
         self.assertEqual(frappe.db.get_value("UC Recording Asset", {"crm_call_log": call}, "state"), "Absent")
+        self.assertFalse(calls.history(self.lead)["native_logs"])
+
+    def test_native_exotel_history_is_lead_scoped(self):
+        log = frappe.get_doc({
+            "doctype": "CRM Call Log", "id": self.prefix, "type": "Outgoing",
+            "telephony_medium": "Exotel", "status": "Completed", "medium": "+919999999998",
+            "from": "+919999999998", "to": "+919999999999",
+            "reference_doctype": "CRM Lead", "reference_docname": self.lead,
+        }).insert(ignore_permissions=True)
+        result = calls.history(self.lead)
+        self.assertEqual([row.name for row in result["native_logs"]], [log.name])
+        self.assertFalse(result["items"])
+        frappe.set_user(self.users[1])
+        with self.assertRaises(frappe.PermissionError):
+            calls.history(self.lead)
+
+    def test_native_whatsapp_templates_use_upstream_permissions(self):
+        installed = "frappe_whatsapp" in frappe.get_installed_apps()
+        self.assertEqual(native.provider_tools()["whatsapp_templates"],
+                         installed and frappe.has_permission("WhatsApp Templates", "read"))
+        frappe.set_user("Guest")
+        with self.assertRaises(frappe.PermissionError):
+            native.whatsapp_templates()
+        if not installed:
+            return
+        frappe.set_user("Administrator")
+        for status in ("APPROVED", "PENDING"):
+            name = f"{self.prefix}-{status}"
+            template = frappe.get_doc({
+                "doctype": "WhatsApp Templates", "name": name, "template_name": name,
+                "template": "Fictional admissions template", "status": status, "for_doctype": "CRM Lead",
+            })
+            # The catalogue reads upstream records without asking Meta to create a template.
+            template.db_insert()
+        try:
+            self.assertEqual([row.name for row in native.whatsapp_templates(self.prefix)["items"]],
+                             [f"{self.prefix}-APPROVED"])
+        finally:
+            frappe.db.delete("WhatsApp Templates", {"template_name": ["in", [f"{self.prefix}-APPROVED", f"{self.prefix}-PENDING"]]})
+
+    def test_demo_blocks_native_whatsapp_send_through_inactive_account(self):
+        if "frappe_whatsapp" not in frappe.get_installed_apps():
+            self.skipTest("Requires the optional Frappe WhatsApp app")
+
+        frappe.set_user("Administrator")
+        with patch.dict(frappe.conf, {"uc_demo_enabled": 1}):
+            account = frappe.get_doc({
+                "doctype": "WhatsApp Account", "account_name": self.prefix, "status": "Inactive",
+                "url": "https://provider.example.invalid", "token": "synthetic-test-credential",
+                "version": "v22.0", "phone_id": "1234",
+            }).insert()
+            self.reference_docs.append((account.doctype, account.name))
+            message = frappe.get_doc({
+                "doctype": "WhatsApp Message", "type": "Outgoing", "content_type": "text",
+                "to": "+919999999999", "message": "Synthetic message", "whatsapp_account": account.name,
+            })
+            with patch(f"{type(message).__module__}.make_post_request", return_value={"messages": [{"id": "synthetic"}]}) as post:
+                with self.assertRaisesRegex(frappe.ValidationError, "communication workspace for simulations"):
+                    message.send_outgoing()
+                post.assert_not_called()
+        with patch.dict(frappe.conf, {"uc_demo_enabled": 0}):
+            self.assertEqual(account.get_password("token"), "synthetic-test-credential")
 
     def test_manager_assignment_revokes_original_access(self):
         frappe.set_user(self.users[2])

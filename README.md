@@ -120,3 +120,9 @@ Assign both roles for each account in Frappe Desk:
 Counsellors see leads assigned to them through `CRM Lead.lead_owner`. An existing Bench install creates dummy provider and template configuration. Fictional people and demo login accounts are seeded only by the local Docker setup.
 
 See the [Exotel integration plan](docs/EXOTEL-INTEGRATION.md) for the simulated contracts and live rollout.
+
+### Native Frappe provider tools
+
+Set `UC_INSTALL_FRAPPE_WHATSAPP=1` in the local Docker `.env` and run `docker compose up -d` to install the pinned [Frappe WhatsApp](https://github.com/shridarpatil/frappe_whatsapp) app. In an existing running demo container, run `docker compose exec app bash /workspace/scripts/install-frappe-whatsapp.sh admissions.localhost` followed by `docker compose restart app`. Users with access to the native WhatsApp Templates DocType can open **Templates → Browse Frappe templates** on a lead to see approved upstream templates and open their Frappe Desk forms. On demo sites, native WhatsApp operations that need a provider token are disabled.
+
+The Calling tab includes permitted links to the native [Frappe CRM Exotel](https://docs.frappe.io/crm/exotel) settings and telephony agents. Frappe Exotel call logs already linked to the lead appear there and open in Desk. The archived `exotel_integration` app requires ERPNext. The local Docker workspace keeps sends and calls in simulation mode.

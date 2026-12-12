@@ -16,6 +16,9 @@ fi
 ./env/bin/pip install --quiet --no-deps -e /workspace
 if [ ! -e apps/university_communications ]; then ln -s /workspace apps/university_communications; fi
 printf '%s\n' frappe crm university_communications > sites/apps.txt
+if [ -f apps/frappe_whatsapp/frappe_whatsapp/__init__.py ]; then
+  printf '%s\n' frappe_whatsapp >> sites/apps.txt
+fi
 bench set-config -g db_host db
 bench set-config -g redis_cache redis://redis:6379/0
 bench set-config -g redis_queue redis://redis:6379/1
@@ -32,6 +35,9 @@ bench --site admissions.localhost install-app crm
 bench --site admissions.localhost install-app university_communications
 bench --site admissions.localhost set-config mute_emails 1
 bench --site admissions.localhost set-config uc_demo_enabled 1
+if [ "${UC_INSTALL_FRAPPE_WHATSAPP:-0}" = 1 ]; then
+  bash /workspace/scripts/install-frappe-whatsapp.sh admissions.localhost
+fi
 bench --site admissions.localhost set-config uc_realtime_port "${UC_REALTIME_PORT:-9000}" --parse
 bench --site admissions.localhost set-config allow_tests 1
 bench --site admissions.localhost migrate
