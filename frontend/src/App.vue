@@ -13,6 +13,7 @@ import CallConsole from './CallConsole.vue'
 import CallHistory from './CallHistory.vue'
 import DistributionDialog from './DistributionDialog.vue'
 import PerformanceView from './PerformanceView.vue'
+import ManagerDashboard from './ManagerDashboard.vue'
 import ReferencePanel from './ReferencePanel.vue'
 import WorkspaceDialog from './WorkspaceDialog.vue'
 import ConversationsPage from './ConversationsPage.vue'
@@ -44,10 +45,11 @@ const consoleCall = ref(null)
 const activeVoice = ref(null)
 const presentedInbound = new Set()
 const performanceRevision = ref(0)
+const analyticsRevision = ref(0)
 const referenceRevision = ref(0)
 const referenceLead = ref('')
 const availableNav = computed(() => navigation
-  .filter(([id]) => id !== 'analytics' && (id !== 'today' || !boot.value?.is_manager))
+  .filter(([id]) => id !== 'today' || !boot.value?.is_manager)
   .filter(item => !item[3] || boot.value?.is_manager)
   .map(item => item[0] === 'performance' ? [item[0], boot.value?.is_manager ? 'Team performance' : 'My performance', item[2]] : item))
 const pageTitle = computed(() => page.value === 'lead' ? data.value?.lead?.lead_name || 'Enquiry' : availableNav.value.find(x => x[0] === page.value)?.[1] || (page.value === 'task' ? 'Follow-up' : 'Leads'))
@@ -130,6 +132,7 @@ async function load({ quiet = false } = {}) {
       }
     }
     else if (page.value === 'performance') performanceRevision.value++
+    else if (page.value === 'analytics') analyticsRevision.value++
     else if (page.value === 'reference') referenceRevision.value++
     else if (page.value === 'campaigns') result = await read('campaigns.list_campaigns')
     else if (page.value === 'providers') result = await read('provider_health')
@@ -455,6 +458,7 @@ async function signOut() {
         <main id="workspace-content" class="workspace-scroll p-4 sm:p-6" tabindex="-1">
           <Alert v-if="error" theme="red" :title="error" />
           <PerformanceView v-if="page === 'performance'" :manager="boot.is_manager" :stages="boot.stages" :revision="performanceRevision" @notice="notify" />
+          <ManagerDashboard v-else-if="page === 'analytics'" :revision="analyticsRevision" @open-lead="id => go({ name: 'lead', params: { id } })" />
           <div v-else-if="page === 'reference'" class="mx-auto grid max-w-screen-lg gap-5">
             <header><h1 class="text-2xl font-semibold">Reference library</h1><p class="mt-1.5 text-ink-gray-6">Find programme details, shared guidance and your personal notes.</p></header>
             <ReferencePanel :manager="boot.is_manager" :revision="referenceRevision" />

@@ -1,0 +1,380 @@
+<script setup>
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { Alert, Button, Spinner } from 'frappe-ui'
+import { call, callDuration } from './api'
+
+const props = defineProps({ revision: Number })
+const emit = defineEmits(['open-lead'])
+const report = ref(null)
+const selected = ref({})
+const applied = ref({})
+const detail = ref(null)
+const detailHeading = ref(null)
+const busy = ref(false)
+const error = ref('')
+let dashboardRequest = 0
+let drillRequest = 0
+let drillTrigger
+
+const fields = { programme: 'Programme', intake: 'Admission intake', counsellor: 'Counsellor', source: 'Enquiry source', campus: 'Campus', team: 'Team' }
+const admissions = [
+  ['total', 'Total enquiries'], ['new', 'New enquiries'], ['assigned', 'Assigned leads'], ['unassigned', 'Unassigned leads'],
+  ['contacted', 'Contacted applicants'], ['interested', 'Interested applicants'], ['started', 'Applications started'],
+  ['submitted', 'Applications completed'], ['admitted', 'Confirmed admissions'], ['conversion', 'Conversion rate', '%'], ['lost', 'Lost leads'],
+]
+const operations = [
+  ['followup_compliance', 'Follow-up compliance', '%'], ['overdue', 'Overdue follow-ups'], ['workload', 'Counsellor workload'],
+  ['first_response', 'Average first response time', ' min'], ['average_duration', 'Average call duration', 'duration'],
+  ['connected', 'Connected calls'], ['missed', 'Missed calls'], ['whatsapp_delivery', 'WhatsApp delivery rate', '%'],
+  ['whatsapp_response', 'WhatsApp response rate', '%'], ['sms_delivery', 'SMS delivery rate', '%'],
+]
+const breakdowns = [
+  ['programme', 'Programme-wise enquiries'], ['source', 'Enquiry sources'], ['stage', 'Stage distribution'], ['ageing', 'Overdue follow-up ageing'],
+]
+const ages = ['Under 24 hours', '1–2 days', '3–6 days', '7+ days']
+const communicationSeries = [ ['calls', 'Calls'], ['whatsapp', 'WhatsApp'], ['sms', 'SMS'] ]
+const filterEntries = computed(() => Object.entries(fields).filter(([key]) => !['campus', 'team'].includes(key) || report.value?.options[key]?.length))
+const funnel = computed(() => admissions.filter(([key]) => ['total', 'contacted', 'interested', 'started', 'admitted'].includes(key)))
+const trend = computed(() => report.value?.trend || [])
+const teamMaximum = computed(() => Math.max(1, ...(report.value?.counsellors || []).map(row => Number(row.contacted))))
+const breakdownRows = computed(() => Object.fromEntries(breakdowns.map(([key]) => {
+  const rows = rowsFor(key)
+  return [key, { rows, maximum: Math.max(1, ...rows.map(row => row.count)) }]
+})))
+const enquiryMaximum = computed(() => Math.max(1, ...trend.value.map(row => Number(row.enquiries))))
+const activityMaximum = computed(() => Math.max(1, ...trend.value.flatMap(row => communicationSeries.map(([key]) => Number(row[key])))))
+const number = value => Number(value || 0).toLocaleString('en-IN')
+const dateOnly = new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' })
+const dateTime = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'UTC', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
+})
+
+function display(value, unit = '') {
+  if (value == null) return '—'
+  if (unit === 'duration') return callDuration(value)
+  return `${number(value)}${unit}`
+}
+
+function siteDate(value, withTime = false) {
+  if (!value) return '—'
+  const iso = value.length === 10 ? `${value}T00:00:00` : value.replace(' ', 'T').replace(/\.\d+$/, '')
+  const timestamp = new Date(`${iso}Z`)
+  if (Number.isNaN(timestamp.getTime())) return value
+  return (withTime ? dateTime : dateOnly).format(timestamp)
+}
+
+function rowsFor(metric) {
+  if (metric === 'ageing') return ages.map(label => report.value.ageing.find(row => row.label === label) || { label, count: 0 })
+  return report.value.breakdowns.filter(row => row.dimension === metric)
+}
+
+function barSize(count, maximum) {
+  return `${100 * count / Math.max(1, maximum)}%`
+}
+
+function operationNote(key) {
+  const op = report.value.operations
+  if (key === 'followup_compliance') return `${number(op.on_time_followups)} on time of ${number(op.due_followups)} due`
+  if (key === 'whatsapp_response') return `${number(op.whatsapp_replies)} replied of ${number(op.whatsapp_delivered_leads)} reached`
+  if (key === 'overdue' || key === 'workload') return 'Current snapshot'
+  return ''
+}
+
+function closeDetail(restoreFocus = true) {
+  drillRequest++
+  detail.value = null
+  if (restoreFocus) drillTrigger?.focus()
+}
+
+async function load(filters = {}) {
+  const id = ++dashboardRequest
+  const requested = { ...filters }
+  closeDetail(false)
+  busy.value = true
+  error.value = ''
+  try {
+    const result = await call('analytics.dashboard', requested)
+    if (id !== dashboardRequest) return
+    applied.value = { ...requested, start: result.start, end: result.end }
+    selected.value = { ...Object.fromEntries(Object.keys(fields).map(key => [key, ''])), ...applied.value }
+    report.value = result
+  } catch (err) {
+    if (id === dashboardRequest) error.value = err.message
+  } finally {
+    if (id === dashboardRequest) busy.value = false
+  }
+}
+
+async function showList(metric, title, value = '', filters = {}, offset = 0) {
+  if (busy.value) return
+  const id = ++drillRequest
+  const query = { ...applied.value, ...filters, metric, value, offset }
+  const changingMetric = !detail.value || detail.value.metric !== metric || detail.value.value !== value
+  if (changingMetric) drillTrigger = document.activeElement
+  detail.value = { metric, title, value, filters, offset, busy: true }
+  await nextTick()
+  detailHeading.value?.focus({ preventScroll: true })
+  detailHeading.value?.scrollIntoView({ block: 'nearest' })
+  try {
+    if (id !== drillRequest) return
+    const result = await call('analytics.drilldown', query)
+    if (id === drillRequest) detail.value = { ...detail.value, ...result, busy: false }
+  } catch (err) {
+    if (id === drillRequest) detail.value = { ...detail.value, error: err.message, busy: false }
+  }
+}
+
+function changePage(direction) {
+  const { metric, title, value, filters, offset } = detail.value
+  showList(metric, title, value, filters, offset + direction * 30)
+}
+
+function showMember(member, metric, label) {
+  showList(metric, `${member.label} · ${label}`, '', { counsellor: member.name })
+}
+
+watch(() => props.revision, () => load(applied.value))
+onMounted(() => load())
+</script>
+
+<template>
+  <div class="manager-dashboard mx-auto grid max-w-screen-2xl gap-5" :aria-busy="busy">
+    <header class="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h1 class="text-2xl font-semibold">Manager dashboard</h1>
+        <p class="mt-1.5 text-ink-gray-6">Track enquiry conversion, follow-ups and outreach across admissions.</p>
+      </div>
+      <span v-if="report" class="text-sm text-ink-gray-6">{{ report.timezone }}</span>
+    </header>
+
+    <div v-if="error" class="flex flex-wrap items-center gap-2">
+      <Alert :title="error" theme="red" />
+      <Button v-if="!report" variant="outline" @click="load()">Retry</Button>
+    </div>
+    <div v-if="busy && !report" class="grid place-items-center py-20" role="status" aria-label="Loading dashboard"><Spinner class="size-5" /></div>
+
+    <template v-if="report">
+      <form class="performance-panel dashboard-filters" aria-label="Dashboard filters" @submit.prevent="load(selected)">
+        <label>From<input v-model="selected.start" type="date" required></label>
+        <label>To<input v-model="selected.end" type="date" required></label>
+        <label v-for="[field, label] in filterEntries" :key="field">{{ label }}
+          <select v-model="selected[field]">
+            <option value="">All</option>
+            <option v-for="option in report.options[field]" :key="option.name || option" :value="option.name || option">{{ option.label || option }}</option>
+          </select>
+        </label>
+        <Button variant="solid" type="submit" :loading="busy">Apply filters</Button>
+        <Button variant="outline" :disabled="busy" @click="load()">Reset</Button>
+      </form>
+
+      <section v-if="detail" class="performance-panel detail-panel" aria-labelledby="dashboard-list-title" @keydown.esc.stop="closeDetail()">
+        <div class="panel-heading">
+          <h2 id="dashboard-list-title" ref="detailHeading" tabindex="-1">{{ detail.title }}</h2>
+          <Button variant="outline" @click="closeDetail()">Close list</Button>
+        </div>
+        <p v-if="detail.busy" class="dashboard-empty" role="status">Loading records…</p>
+        <Alert v-else-if="detail.error" :title="detail.error" theme="red" />
+        <p v-else-if="!detail.items.length" class="dashboard-empty">No records match these filters.</p>
+        <template v-else>
+          <div class="workspace-table">
+            <table aria-labelledby="dashboard-list-title">
+              <thead><tr><th>Enquiry</th><th>Programme</th><th>Status</th><th>Recorded</th></tr></thead>
+              <tbody>
+                <tr v-for="row in detail.items" :key="`${row.document}-${row.status}`">
+                  <td><a :href="`#/lead/${row.lead}`" class="list-link" @click.prevent="emit('open-lead', row.lead)">{{ row.lead_name || row.lead }}</a></td>
+                  <td>{{ row.programme || '—' }}</td><td>{{ row.status || '—' }}</td><td>{{ siteDate(row.occurred, true) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-if="detail.offset || detail.has_more" class="mt-3 flex items-center gap-2">
+            <Button variant="outline" :disabled="!detail.offset" @click="changePage(-1)">Previous</Button>
+            <Button variant="outline" :disabled="!detail.has_more" @click="changePage(1)">Next</Button>
+            <span class="text-sm text-ink-gray-6">Records {{ detail.offset + 1 }}–{{ detail.offset + detail.items.length }}</span>
+          </div>
+        </template>
+      </section>
+
+      <section aria-labelledby="dashboard-admissions">
+        <div class="panel-heading">
+          <h2 id="dashboard-admissions">Admissions</h2>
+          <span class="text-sm text-ink-gray-6">{{ siteDate(report.start) }} – {{ siteDate(report.end) }}</span>
+        </div>
+        <div class="metric-grid">
+          <button v-for="[key, label, unit] in admissions" :key="key" type="button" class="metric-card" @click="showList(key, label)">
+            <span>{{ label }}</span><strong>{{ display(report.admissions[key], unit) }}</strong>
+          </button>
+        </div>
+      </section>
+
+      <div class="chart-grid">
+        <section class="performance-panel" aria-labelledby="dashboard-funnel">
+          <div class="panel-heading"><h2 id="dashboard-funnel">Admissions conversion funnel</h2></div>
+          <ul class="chart-list">
+            <li v-for="[key, label] in funnel" :key="key">
+              <button type="button" class="chart-row" @click="showList(key, label)">
+                <span>{{ label }}</span><strong>{{ number(report.admissions[key]) }}</strong>
+                <span class="bar-track" aria-hidden="true"><span :style="{ width: barSize(report.admissions[key], report.admissions.total) }" /></span>
+              </button>
+            </li>
+          </ul>
+        </section>
+        <section class="performance-panel" aria-labelledby="dashboard-lead-trend">
+          <div class="panel-heading"><h2 id="dashboard-lead-trend">Lead generation over time</h2></div>
+          <div class="daily-scroll" tabindex="0" aria-label="Daily enquiry chart, scroll for more dates">
+            <div class="daily-chart" :style="{ '--days': trend.length }">
+              <button v-for="day in trend" :key="day.day" type="button" class="day-button"
+                :aria-label="`${siteDate(day.day)}, ${number(day.enquiries)} enquiries`" :title="`${siteDate(day.day)} · ${number(day.enquiries)} enquiries`"
+                @click="showList('enquiry_day', `Enquiries on ${siteDate(day.day)}`, day.day)">
+                <span class="day-plot" aria-hidden="true"><span class="day-bar enquiries" :style="{ height: barSize(day.enquiries, enquiryMaximum) }" /></span>
+                <span class="day-label">{{ Number(day.day.slice(8)) }}</span>
+              </button>
+            </div>
+          </div>
+        </section>
+        <section v-for="[metric, label] in breakdowns" :key="metric" class="performance-panel" :aria-labelledby="`dashboard-${metric}`">
+          <div class="panel-heading"><h2 :id="`dashboard-${metric}`">{{ label }}</h2></div>
+          <p v-if="!breakdownRows[metric].rows.length" class="dashboard-empty">No enquiries match these filters.</p>
+          <ul v-else class="chart-list breakdown-list">
+            <li v-for="row in breakdownRows[metric].rows" :key="row.label">
+              <button type="button" class="chart-row" @click="showList(metric, `${label} · ${row.label || 'Unspecified'}`, row.label)">
+                <span>{{ row.label || 'Unspecified' }}</span><strong>{{ number(row.count) }}</strong>
+                <span class="bar-track" aria-hidden="true"><span :style="{ width: barSize(row.count, breakdownRows[metric].maximum) }" /></span>
+              </button>
+            </li>
+          </ul>
+        </section>
+      </div>
+
+      <section aria-labelledby="dashboard-operations">
+        <div class="panel-heading"><h2 id="dashboard-operations">Operations</h2></div>
+        <div class="metric-grid">
+          <button v-for="[key, label, unit] in operations" :key="key" type="button" class="metric-card" @click="showList(key, label)">
+            <span>{{ label }}</span><strong>{{ display(report.operations[key], unit) }}</strong>
+            <small v-if="operationNote(key)">{{ operationNote(key) }}</small>
+          </button>
+        </div>
+      </section>
+
+      <div class="chart-grid">
+        <section class="performance-panel" aria-labelledby="dashboard-activity">
+          <div class="panel-heading"><h2 id="dashboard-activity">Daily communication activity</h2></div>
+          <div class="daily-scroll" tabindex="0" aria-label="Daily activity chart, scroll for more dates">
+            <div class="daily-chart" :style="{ '--days': trend.length }">
+              <button v-for="day in trend" :key="day.day" type="button" class="day-button"
+                :aria-label="`${siteDate(day.day)}, ${communicationSeries.map(([key, label]) => `${number(day[key])} ${label}`).join(', ')}`"
+                :title="`${siteDate(day.day)} · ${communicationSeries.map(([key, label]) => `${number(day[key])} ${label}`).join(' · ')}`"
+                @click="showList('communication_day', `Communication on ${siteDate(day.day)}`, day.day)">
+                <span class="day-plot" aria-hidden="true">
+                  <span v-for="[key] in communicationSeries" :key="key" class="day-bar" :class="key" :style="{ height: barSize(day[key], activityMaximum) }" />
+                </span>
+                <span class="day-label">{{ Number(day.day.slice(8)) }}</span>
+              </button>
+            </div>
+          </div>
+          <div class="chart-legend"><span v-for="[key, label] in communicationSeries" :key="key"><i :class="key" />{{ label }}</span></div>
+        </section>
+        <section class="performance-panel" aria-labelledby="dashboard-channels">
+          <div class="panel-heading"><h2 id="dashboard-channels">Channel effectiveness</h2></div>
+          <div class="workspace-table">
+            <table aria-labelledby="dashboard-channels">
+              <thead><tr><th>Channel</th><th>Activity</th><th>Reached</th><th>Rate</th><th>Unresolved</th></tr></thead>
+              <tbody><tr v-for="row in report.channels" :key="row.channel">
+                <td><button class="list-link" type="button" @click="showList('channel', `${row.channel} activity`, row.channel)">{{ row.channel === 'Voice' ? 'Calls' : row.channel }}</button></td>
+                <td>{{ number(row.events) }}</td><td>{{ number(row.positive) }}</td><td>{{ display(row.rate, '%') }}</td><td>{{ number(row.unresolved) }}</td>
+              </tr></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <section class="performance-panel" aria-labelledby="dashboard-counsellors">
+        <div class="panel-heading"><h2 id="dashboard-counsellors">Counsellor performance</h2></div>
+        <p v-if="!report.counsellors.length" class="dashboard-empty">No counsellors match these filters.</p>
+        <div v-else class="workspace-table">
+          <table aria-labelledby="dashboard-counsellors">
+            <thead><tr><th>Counsellor</th><th>Active workload</th><th>Applicants reached</th><th>Calls connected</th><th>Follow-ups overdue</th></tr></thead>
+            <tbody><tr v-for="member in report.counsellors" :key="member.name">
+              <td class="font-medium">{{ member.label }}</td>
+              <td><button type="button" class="list-link" @click="showMember(member, 'workload', 'Active workload')">{{ number(member.workload) }}</button></td>
+              <td><button type="button" class="chart-row member-chart" @click="showMember(member, 'counsellor_reached', 'Applicants reached')">
+                <strong>{{ number(member.contacted) }}</strong>
+                <span class="bar-track" aria-hidden="true"><span :style="{ width: barSize(member.contacted, teamMaximum) }" /></span>
+              </button></td>
+              <td><button type="button" class="list-link" @click="showMember(member, 'connected', 'Calls connected')">{{ number(member.connected) }}</button></td>
+              <td><button type="button" class="list-link" @click="showMember(member, 'overdue', 'Follow-ups overdue')">{{ number(member.overdue) }}</button></td>
+            </tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="performance-panel" aria-labelledby="dashboard-campaigns">
+        <div class="panel-heading"><h2 id="dashboard-campaigns">Campaign performance</h2></div>
+        <p v-if="!report.campaigns.length" class="dashboard-empty">No campaigns match these filters.</p>
+        <div v-else class="workspace-table">
+          <table aria-labelledby="dashboard-campaigns">
+            <thead><tr><th>Campaign</th><th>State</th><th>Eligible</th><th>Excluded</th><th>Attempted</th><th>Delivered</th><th>Failed</th><th>Unresolved</th></tr></thead>
+            <tbody><tr v-for="campaign in report.campaigns" :key="campaign.name">
+              <td class="font-medium">{{ campaign.title }}</td><td>{{ campaign.state }}</td>
+              <td v-for="[key, label] in [['eligible', 'Eligible'], ['excluded', 'Excluded'], ['attempts', 'Attempted'], ['delivered', 'Delivered'], ['failed', 'Failed'], ['unresolved', 'Unresolved']]" :key="key">
+                <button type="button" class="list-link" @click="showList(`campaign_${key}`, `${campaign.title} · ${label}`, campaign.name)">{{ number(campaign[key === 'attempts' ? 'attempted' : key]) }}</button>
+              </td>
+            </tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <details class="performance-panel dashboard-definitions">
+        <summary class="cursor-pointer font-medium">Metric definitions</summary>
+        <dl>
+          <dt>Admissions</dt><dd>Enquiries created during the selected dates, using stage and assignment at the end of the period. New and lost use that stage. The funnel counts each enquiry once per reached milestone, with later stages counting towards earlier milestones. Applications completed requires a recorded Application Submitted stage. Conversion divides admitted enquiries by total enquiries in the cohort.</dd>
+          <dt>Workload and follow-ups</dt><dd>Workload is active enquiries currently assigned to counsellors. Overdue shows currently open tasks past their due time. Compliance divides on-time completions by elapsed due tasks in the period with a known outcome, including open ones. See <button type="button" class="list-link" @click="showList('followups_due', 'Due follow-ups')">all due follow-ups</button>.</dd>
+          <dt>First response</dt><dd>Time from an assignment in the period to that assignee’s first attempted one-to-one outreach before the next assignment or period end.</dd>
+          <dt>Calls and messages</dt><dd>Activity uses the first attempt or inbound time, falling back to request time for older outbound records. Outcomes reflect the latest recorded state. Connected calls include calls in progress. Missed calls are busy or unanswered calls. Average duration uses completed calls with a recorded duration. Rates use definite outcomes only.</dd>
+          <dt>WhatsApp responses</dt><dd>Share of unique recipients with a delivered message and a later inbound message during the selected dates.</dd>
+          <dt>Campaigns and counsellors</dt><dd>Campaigns count recipient decisions and message attempts separately. Counsellor communication uses the recorded actor, including for enquiries later reassigned.</dd>
+        </dl>
+      </details>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.dashboard-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
+.dashboard-filters label { display: grid; gap: .35rem; flex: 1 1 8.5rem; font-size: .875rem; }
+.dashboard-filters input, .dashboard-filters select { @apply w-full min-w-0 rounded-6 border border-outline-gray-2 bg-surface-gray-1 px-2 py-1.5 text-base; }
+.panel-heading { @apply mb-3 flex flex-wrap items-center justify-between gap-2; }
+.panel-heading h2 { @apply text-lg font-semibold; }
+.metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .65rem; }
+.metric-card { @apply flex min-h-24 flex-col items-start gap-2 rounded-8 border border-outline-gray-2 bg-surface-base p-3 text-left text-sm; }
+.metric-card > span, .metric-card small { @apply text-ink-gray-6; }
+.metric-card strong { @apply text-xl font-semibold tabular-nums; }
+.metric-card small { margin-top: auto; }
+.metric-card:hover, .chart-row:hover, .day-button:hover { @apply border-teal-600 bg-teal-50; }
+.chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; }
+.chart-list { @apply grid gap-1; }
+.breakdown-list { max-height: 18rem; overflow: auto; }
+.chart-row { @apply grid w-full grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 rounded-6 border border-transparent px-2 py-1.5 text-left text-sm; }
+.member-chart { @apply max-w-40; }
+.bar-track { @apply col-span-2 h-1.5 overflow-hidden rounded-full bg-surface-gray-2; }
+.bar-track span { @apply block h-full rounded-full bg-teal-600; }
+.daily-scroll { overflow: auto; padding-block: .25rem; }
+.daily-chart { display: grid; grid-template-columns: repeat(var(--days), minmax(1rem, 1fr)); gap: .15rem; }
+.day-button { @apply grid gap-1 rounded-4 border border-transparent px-0.5; }
+.day-plot { @apply flex h-24 items-end justify-center gap-px border-b border-outline-gray-2; }
+.day-bar { width: 100%; max-width: .9rem; border-radius: 2px 2px 0 0; }
+.enquiries, .calls { @apply bg-teal-600; }
+.whatsapp { @apply bg-blue-600; }
+.sms { @apply bg-orange-500; }
+.day-label { @apply py-1 text-xs text-ink-gray-6; }
+.chart-legend { @apply mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-ink-gray-6; }
+.chart-legend span { @apply inline-flex items-center gap-1.5; }
+.chart-legend i { @apply size-2 rounded-2; }
+.dashboard-empty { @apply py-2 text-sm text-ink-gray-6; }
+.detail-panel { @apply border-teal-600; }
+.list-link { @apply rounded-4 text-teal-800 underline decoration-teal-600/50 underline-offset-2; }
+.dashboard-definitions dl { @apply mt-4 grid gap-y-1 text-sm; }
+.dashboard-definitions dt { @apply font-medium; }
+.dashboard-definitions dd { @apply mb-2 text-ink-gray-6; }
+button:focus-visible, a:focus-visible, .daily-scroll:focus-visible { @apply outline outline-2 outline-offset-1 outline-teal-600; }
+</style>
