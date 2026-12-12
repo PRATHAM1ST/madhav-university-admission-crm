@@ -9,6 +9,7 @@ before_install = "university_communications.install.create_roles"
 after_install = "university_communications.install.after_install"
 after_migrate = "university_communications.install.after_migrate"
 website_route_rules = [{"from_route": "/admissions/<path:app_path>", "to_route": "admissions"}]
+override_doctype_class = {"CRM Lead": "university_communications.assignments.AdmissionsCRMLead"}
 scheduler_events = {"cron": {"* * * * *": [
     "university_communications.dispatch.sweep",
     "university_communications.campaigns.sweep_scheduled",
@@ -25,6 +26,7 @@ override_whitelisted_methods = {
 }
 override_whitelisted_methods["crm.api.notifications.get_notifications"] = "university_communications.activity.native_notifications"
 doc_events = {
+    "Assignment Rule": {"validate": "university_communications.assignments.validate_assignment_rule"},
     "CRM Exotel Settings": {"before_validate": "university_communications.native.validate_exotel_settings"},
     "UC Template": {"validate": "university_communications.whatsapp.reset_changed_template"},
     "CRM Lead": {
@@ -32,12 +34,14 @@ doc_events = {
         "on_update": "university_communications.performance.track_lead",
     },
     "ToDo": {
+        "validate": "university_communications.assignments.validate_lead_todo",
         "before_save": "university_communications.performance.track_follow_up",
         "on_update": "university_communications.notifications.task_changed",
     },
 }
 
 permission_query_conditions = {
+    "ToDo": "university_communications.permissions.todo_query",
     "CRM Lead": "university_communications.permissions.lead_query",
     "CRM Call Log": "university_communications.permissions.call_query",
     "UC Personal Reference Note": "university_communications.permissions.personal_note_query",
@@ -46,6 +50,7 @@ permission_query_conditions = {
     )},
 }
 has_permission = {
+    "ToDo": "university_communications.permissions.todo_permission",
     "CRM Lead": "university_communications.permissions.lead_permission",
     "CRM Call Log": "university_communications.permissions.call_permission",
     "UC Personal Reference Note": "university_communications.permissions.personal_note_permission",

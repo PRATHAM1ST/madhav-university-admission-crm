@@ -7,7 +7,9 @@ const props = defineProps({ leads: { type: Array, required: true } })
 const emit = defineEmits(['close', 'distributed'])
 const methods = [
   { id: 'balanced', title: 'Balance caseloads', icon: 'lucide-scale', copy: 'Give new enquiries to the counsellors with the fewest active leads.' },
-  { id: 'selective', title: 'Choose a counsellor', icon: 'lucide-user-round', copy: 'Assign all selected enquiries to one person.' },
+  { id: 'round_robin', title: 'Round robin', icon: 'lucide-repeat-2', copy: 'Rotate through available counsellors and continue from the last confirmed batch.' },
+  { id: 'programme', title: 'Match by programme', icon: 'lucide-graduation-cap', copy: 'Balance caseloads among available counsellors who cover each enquiry’s programme.' },
+  { id: 'selective', title: 'Choose a counsellor', icon: 'lucide-user-round', copy: 'Assign selected enquiries to one person. Managers can choose an unavailable counsellor.' },
   { id: 'designation', title: 'By designation', icon: 'lucide-briefcase', copy: 'Balance the batch within a designation.' },
 ]
 const team = ref([])
@@ -19,19 +21,10 @@ const loading = ref(true)
 const error = ref('')
 const review = ref(null)
 const designations = computed(() => [...new Set(team.value.map(person => person.designation).filter(Boolean))].sort())
-const canPreview = computed(() => team.value.length && (
-  strategy.value === 'balanced' || (strategy.value === 'selective' ? counsellor.value : designation.value)
-))
+const canPreview = computed(() => !!team.value.length
+  && (strategy.value !== 'selective' || !!counsellor.value)
+  && (strategy.value !== 'designation' || !!designation.value))
 const moves = computed(() => review.value?.items.filter(row => row.previous !== row.assigned_to) || [])
-const totals = computed(() => {
-  const counts = new Map()
-  for (const row of moves.value) {
-    const entry = counts.get(row.assigned_to) || { label: row.counsellor_name, count: 0 }
-    entry.count += 1
-    counts.set(row.assigned_to, entry)
-  }
-  return [...counts.values()]
-})
 
 onMounted(async () => {
   try { team.value = await call('assignments.intake_team') }
@@ -75,7 +68,7 @@ async function advance() {
         <label v-if="strategy === 'selective'" class="mt-2 grid gap-2 font-medium">
           Counsellor
           <Select v-model="counsellor" :options="[{ value: '', label: 'Choose a counsellor' }, ...team.map(person => ({
-            value: person.name, label: `${person.full_name} · ${person.workload} active${person.designation ? ' · ' + person.designation : ''}`,
+            value: person.name, label: `${person.full_name} · ${person.workload} active${person.available ? '' : ' · Unavailable'}`,
           }))]" />
         </label>
         <label v-if="strategy === 'designation'" class="mt-2 grid gap-2 font-medium">
@@ -84,17 +77,56 @@ async function advance() {
           <span v-if="!designations.length" class="text-sm font-normal text-ink-gray-6">Add an admissions designation on counsellor User records in Frappe Desk.</span>
         </label>
       </fieldset>
-      <section v-else aria-label="Assignment preview" class="grid gap-3">
-        <div v-if="totals.length" class="flex flex-wrap gap-2">
-          <div v-for="entry in totals" :key="entry.label" class="rounded-8 border border-outline-gray-2 bg-surface-gray-1 px-3 py-2"><span class="font-semibold">{{ entry.count }}</span> to {{ entry.label }}</div>
+      <section v-else-if="review" aria-label="Assignment preview" class="grid max-h-[58vh] gap-4 overflow-auto pr-1">
+        <div class="flex flex-wrap items-center gap-2 text-sm">
+          <span class="rounded-8 border border-outline-gray-2 px-2 py-1"><strong>{{ moves.length }}</strong> reassigned</span>
+          <span class="rounded-8 border border-outline-gray-2 px-2 py-1"><strong>{{ review.items.length - moves.length }}</strong> keep current owner</span>
+          <span class="rounded-8 border border-outline-gray-2 px-2 py-1"><strong>{{ review.excluded.length }}</strong> excluded</span>
         </div>
-        <p v-else class="rounded-8 bg-surface-gray-2 p-3 text-ink-gray-6">The selected leads already have these assignments.</p>
-        <div class="max-h-64 divide-y divide-outline-gray-1 overflow-auto rounded-8 border border-outline-gray-2">
-          <div v-for="row in review.items" :key="row.name" class="flex flex-wrap items-center justify-between gap-2 p-3">
-            <div><p class="font-medium">{{ row.lead_name }}</p><p class="text-sm text-ink-gray-6">{{ row.programme }}</p></div>
-            <span class="text-sm">{{ row.counsellor_name }}<span v-if="row.previous === row.assigned_to" class="text-ink-gray-6"> · Current owner</span></span>
+        <div v-if="review.counsellors.length" class="overflow-x-auto rounded-8 border border-outline-gray-2">
+          <table class="w-full text-left text-sm">
+            <caption class="px-3 pb-2 pt-3 text-left text-base font-semibold">Eligible counsellors</caption>
+            <thead class="bg-surface-gray-2 text-ink-gray-6">
+              <tr>
+                <th scope="col" class="px-3 py-2">Counsellor</th>
+                <th scope="col" class="px-3 py-2 text-right">Current workload</th>
+                <th scope="col" class="px-3 py-2 text-right">Projected workload</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-outline-gray-1">
+              <tr v-for="person in review.counsellors" :key="person.name">
+                <th scope="row" class="px-3 py-2 font-medium">
+                  {{ person.full_name || person.name }}
+                  <span v-if="!person.available" class="block font-normal text-ink-gray-6">Unavailable · Manager override</span>
+                  <span v-else-if="person.designation" class="block font-normal text-ink-gray-6">{{ person.designation }}</span>
+                </th>
+                <td class="px-3 py-2 text-right tabular-nums">{{ person.workload }}</td>
+                <td class="px-3 py-2 text-right font-medium tabular-nums">{{ person.projected_workload }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <section v-if="review.items.length" class="grid gap-2">
+          <h3 class="font-semibold">Proposed assignments</h3>
+          <div class="divide-y divide-outline-gray-1 rounded-8 border border-outline-gray-2">
+            <div v-for="row in review.items" :key="row.name" class="flex flex-wrap items-center justify-between gap-2 p-3">
+              <div><p class="font-medium">{{ row.lead_name || row.name }}</p><p class="text-sm text-ink-gray-6">{{ row.programme }}</p></div>
+              <div class="text-sm">
+                <p>{{ row.counsellor_name || row.assigned_to }}</p>
+                <p class="text-ink-gray-6">{{ row.previous === row.assigned_to ? 'Current owner' : row.previous_name ? `From ${row.previous_name}` : 'Previously unassigned' }}</p>
+              </div>
+            </div>
           </div>
-        </div>
+        </section>
+        <section v-if="review.excluded.length" class="grid gap-2">
+          <h3 class="font-semibold">Excluded enquiries</h3>
+          <ul class="divide-y divide-outline-gray-1 rounded-8 border border-outline-gray-2">
+            <li v-for="row in review.excluded" :key="row.name" class="flex flex-wrap items-center justify-between gap-2 p-3">
+              <span class="font-medium">{{ row.lead_name || row.name }}</span>
+              <span class="text-sm text-ink-gray-6">{{ row.reason }}</span>
+            </li>
+          </ul>
+        </section>
       </section>
     </form>
     <template #actions>

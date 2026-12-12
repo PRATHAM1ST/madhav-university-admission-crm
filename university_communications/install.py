@@ -51,6 +51,8 @@ def after_migrate():
         {"fieldname": "uc_due_at_completion", "label": "Admissions due time at completion", "fieldtype": "Datetime", "read_only": 1, "hidden": 1},
     ], "User": [
         {"fieldname": "uc_admissions_designation", "label": "Admissions designation", "fieldtype": "Data", "permlevel": 1, "insert_after": "last_name"},
+        {"fieldname": "uc_admissions_unavailable", "label": "Unavailable for admissions distribution", "fieldtype": "Check", "permlevel": 1, "insert_after": "uc_admissions_designation"},
+        {"fieldname": "uc_admissions_programmes", "label": "Admissions programme specializations", "fieldtype": "Small Text", "permlevel": 1, "insert_after": "uc_admissions_unavailable"},
     ], "CRM Call Log": [
         {"fieldname": "uc_connected_at", "label": "Connected at", "fieldtype": "Datetime", "read_only": 1},
         {"fieldname": "uc_route", "label": "Admissions route", "fieldtype": "Data", "read_only": 1},
@@ -62,6 +64,8 @@ def after_migrate():
     for dt, columns in [("UC Outbox", ["state", "creation"]), ("UC Endpoint", ["lead", "channel"]), ("UC Consent Event", ["endpoint", "creation"]), ("UC Provider Event", ["lead", "creation"]), ("UC Campaign Recipient", ["campaign", "lead"])]:
         frappe.db.add_index(dt, columns)
     for dt, columns in [
+        ("CRM Lead", ["lead_owner", "uc_stage"]),
+        ("Notification Log", ["for_user", "app", "creation"]),
         ("UC Outbox", ["requested_by", "creation"]),
         ("CRM Call Log", ["receiver", "start_time"]),
         ("ToDo", ["uc_completed_by", "uc_completed_at"]),

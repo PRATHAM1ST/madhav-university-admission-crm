@@ -80,6 +80,24 @@ def call_permission(doc, user=None, permission_type=None, **kwargs):
     return None
 
 
+def todo_query(user=None):
+    user = user or frappe.session.user
+    if is_manager(user):
+        return ""
+    quoted = frappe.db.escape(user)
+    return f"""(coalesce(`tabToDo`.uc_follow_up,0)=0 or `tabToDo`.reference_type!='CRM Lead'
+        or (`tabToDo`.allocated_to={quoted} and `tabToDo`.reference_name in
+            (select name from `tabCRM Lead` where lead_owner={quoted})))"""
+
+
+def todo_permission(doc, user=None, permission_type=None, **kwargs):
+    user = user or frappe.session.user
+    if (doc.uc_follow_up and doc.reference_type == "CRM Lead" and not is_manager(user)
+            and (doc.allocated_to != user or not can_access_lead(doc.reference_name, user))):
+        return False
+    return None
+
+
 def personal_note_query(user=None):
     user = user or frappe.session.user
     return "`tabUC Personal Reference Note`.owner = " + frappe.db.escape(user)

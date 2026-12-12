@@ -18,16 +18,27 @@ REVIEW_FIELDS = ["name", "counsellor", "reviewed_by", "creation", "kind", "categ
 
 
 def track_lead(doc, method=None):
+    from university_communications.notifications import invalidate, lead_changed, notify
+
     previous = doc.get_doc_before_save()
     if not previous:
+        lead_changed(doc.name, "workflow")
+        if doc.lead_owner != frappe.session.user:
+            notify("Lead assigned", "CRM Lead", doc.name, [doc.lead_owner], source=doc.name)
         return
     if previous.lead_owner != doc.lead_owner:
-        audit("Lead assigned", lead=doc.name, target=doc.name, subject_user=doc.lead_owner,
-              before_value=previous.lead_owner, after_value=doc.lead_owner,
-              reason=f"{previous.lead_owner or 'Unassigned'} → {doc.lead_owner or 'Unassigned'}")
+        from university_communications.assignments import transfer_open_responsibility
+
+        transfer_open_responsibility(doc, previous.lead_owner)
+        event = audit("Lead assigned", lead=doc.name, target=doc.name, subject_user=doc.lead_owner,
+                      before_value=previous.lead_owner, after_value=doc.lead_owner,
+                      reason=f"{previous.lead_owner or 'Unassigned'} → {doc.lead_owner or 'Unassigned'}")
+        invalidate([previous.lead_owner], "access")
+        notify("Lead assigned", "CRM Lead", doc.name, [doc.lead_owner], source=event.name)
     if previous.uc_stage != doc.uc_stage:
         audit("Stage changed", lead=doc.name, target=doc.name, subject_user=doc.lead_owner,
               before_value=previous.uc_stage, after_value=doc.uc_stage)
+    lead_changed(doc.name, "workflow")
 
 
 def track_follow_up(doc, method=None):
