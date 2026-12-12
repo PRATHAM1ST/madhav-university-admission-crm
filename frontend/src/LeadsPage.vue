@@ -301,7 +301,7 @@ function cell(row, field) {
       </div>
     </header>
 
-    <div class="grid gap-3 rounded-8 py-3">
+    <div class="grid gap-3 rounded-8">
       <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Lead controls">
         <TextInput ref="searchInput" v-model="filters.search" type="search" aria-label="Search leads"
           placeholder="Search leads" class="w-full min-w-0 sm:max-w-sm sm:flex-1 sm:basis-48" maxlength="120">
