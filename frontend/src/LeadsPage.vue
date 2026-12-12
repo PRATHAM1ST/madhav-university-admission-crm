@@ -33,6 +33,7 @@ const saved = ref([])
 const selected = ref([])
 const offset = ref(0)
 const loading = ref(false)
+const loadingLanes = ref(new Set())
 const error = ref('')
 const advanced = ref(false)
 const savedMenu = ref(false)
@@ -101,9 +102,26 @@ async function load() {
   const request = new AbortController()
   controller = request
   loading.value = true
+  loadingLanes.value = new Set()
   try {
-    const result = await call('lead_workspace.list_view', { ...filterArgs(), offset: offset.value }, false, { signal: request.signal })
+    const board = mode.value === 'board'
+    const args = filterArgs()
+    const result = await call('lead_workspace.list_view', { ...args, offset: board ? 0 : offset.value }, false, { signal: request.signal })
     if (request.signal.aborted) return
+    if (board) {
+      result.moreByStage = {}
+      if (result.has_more && args.stage) {
+        result.moreByStage[args.stage] = result.items.length
+      } else if (result.has_more) {
+        const lanes = await Promise.all(stages.value.map(async stage => {
+          const lane = await readLane(args, stage, 0, request.signal)
+          if (lane.has_more) result.moreByStage[stage] = lane.items.length
+          return lane.items
+        }))
+        if (request.signal.aborted) return
+        result.items = [...new Map(lanes.flat().map(row => [row.name, row])).values()]
+      }
+    }
     data.value = result
     const visible = new Set(result.items.map(row => row.name))
     selected.value = selected.value.filter(id => visible.has(id))
@@ -114,10 +132,35 @@ async function load() {
   }
 }
 
-watch(filters, () => {
+function readLane(args, stage, offset, signal) {
+  return call('lead_workspace.list_view', { ...args, stage, offset, include_counts: 0 }, false, { signal })
+}
+
+async function loadMore(stage) {
+  const next = data.value?.moreByStage?.[stage]
+  if (next == null || loadingLanes.value.has(stage) || mode.value !== 'board' || loading.value || saving.value) return
+  const request = controller
+  loadingLanes.value.add(stage)
+  error.value = ''
+  try {
+    const result = await readLane(filterArgs(), stage, next, request.signal)
+    if (request.signal.aborted) return
+    const loaded = new Set(data.value.items.map(row => row.name))
+    data.value.items.push(...result.items.filter(row => !loaded.has(row.name)))
+    if (result.has_more) data.value.moreByStage[stage] += result.items.length
+    else delete data.value.moreByStage[stage]
+  } catch (err) {
+    if (!request.signal.aborted) error.value = err.message
+  } finally {
+    if (!request.signal.aborted) loadingLanes.value.delete(stage)
+  }
+}
+
+watch([filters, mode], ([, nextMode], [, oldMode]) => {
   error.value = ''
   selected.value = []
   offset.value = 0
+  if (nextMode !== oldMode) data.value = null
   controller?.abort()
   clearTimeout(debounce)
   loading.value = true
@@ -154,6 +197,10 @@ function paginate(direction) {
 }
 
 function select(id, checked) {
+  if (checked && selected.value.length >= 50 && !selected.value.includes(id)) {
+    emit('notice', 'Select up to 50 leads for a bulk action', 'amber')
+    return
+  }
   selected.value = checked ? [...new Set([...selected.value, id])] : selected.value.filter(name => name !== id)
 }
 
@@ -244,7 +291,7 @@ function cell(row, field) {
 </script>
 
 <template>
-  <div class="mx-auto flex min-w-0 max-w-screen-2xl flex-col gap-5">
+  <div class="mx-auto flex min-w-0 max-w-screen-2xl flex-col gap-5" :class="{ 'lg:h-full': mode === 'board' }">
     <header class="flex flex-wrap items-start justify-between gap-3">
       <h1 class="text-2xl font-semibold">Admissions leads</h1>
       <div class="flex flex-wrap gap-2">
@@ -311,14 +358,14 @@ function cell(row, field) {
     </div>
 
     <Alert v-if="error && !modal" :title="error" theme="red" role="alert" />
-    <div v-if="boot.is_manager && rows.length" class="flex flex-wrap items-center gap-3 text-sm">
-      <Checkbox label="Select this page" :disabled="loading" :model-value="selected.length === rows.length" :indeterminate="selected.length > 0 && selected.length < rows.length" @update:model-value="checked => selected = checked ? rows.map(row => row.name) : []" />
+    <div v-if="boot.is_manager && rows.length && (mode === 'table' || selected.length)" class="flex flex-wrap items-center gap-3 text-sm">
+      <Checkbox v-if="mode === 'table'" label="Select this page" :disabled="loading" :model-value="selected.length === rows.length" :indeterminate="selected.length > 0 && selected.length < rows.length" @update:model-value="checked => selected = checked ? rows.map(row => row.name) : []" />
       <span v-if="selected.length" role="status">{{ selected.length }} selected</span>
       <Button size="sm" variant="outline" :disabled="!selected.length || loading" @click="emit('distribute', [...selected])">Distribute leads</Button>
       <Button size="sm" variant="outline" :disabled="!selected.length || loading" @click="stageChange = { stage: '' }; lostReason = ''; modal = 'stage'">Change stage</Button>
     </div>
 
-    <section :aria-busy="loading" class="min-w-0">
+    <section :aria-busy="loading" class="min-w-0" :class="{ 'lg:flex lg:min-h-60 lg:flex-1 lg:flex-col': mode === 'board' }">
       <div v-if="loading && !data" aria-label="Loading leads" class="grid gap-3 rounded-8 border border-outline-gray-2 p-4">
         <Skeleton v-for="n in 4" :key="n" class="h-9 w-full" />
       </div>
@@ -339,9 +386,10 @@ function cell(row, field) {
         </table>
       </div>
       <LeadPipeline v-else :rows="rows" :stages="stageOptions" :selected="selected" :selectable="boot.is_manager"
-        :busy="loading || saving" @move="requestStage" @select="select" />
+        :busy="loading || saving" :more-by-stage="data?.moreByStage" :loading-lanes="loadingLanes"
+        @more="loadMore" @move="requestStage" @select="select" />
     </section>
-    <footer class="flex flex-wrap items-center justify-between gap-2 text-sm text-ink-gray-6">
+    <footer v-if="mode === 'table'" class="flex flex-wrap items-center justify-between gap-2 text-sm text-ink-gray-6">
       <span role="status">{{ rows.length ? `Showing ${offset + 1}–${offset + rows.length}` : '0 enquiries' }}</span>
       <div class="flex gap-2"><Button variant="ghost" :disabled="loading || !offset" @click="paginate(-1)">Previous</Button><Button variant="ghost" :disabled="loading || !data?.has_more" @click="paginate(1)">Next</Button></div>
     </footer>

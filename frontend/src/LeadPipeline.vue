@@ -5,8 +5,9 @@ import { date } from './api'
 
 const props = defineProps({
   rows: Array, stages: Array, selected: Array, selectable: Boolean, busy: Boolean,
+  moreByStage: Object, loadingLanes: Set,
 })
-const emit = defineEmits(['move', 'select'])
+const emit = defineEmits(['more', 'move', 'select'])
 const markers = {
   New: { icon: 'lucide-circle-dashed', color: 'text-ink-gray-6' },
   Contacted: { icon: 'lucide-message-circle', color: 'text-ink-blue-5' },
@@ -77,6 +78,12 @@ function drop(event, stage) {
   endDrag()
   emit('move', row, stage)
 }
+
+function nearBottom(event, stage) {
+  if (props.moreByStage?.[stage] == null || props.loadingLanes.has(stage)) return
+  const lane = event.currentTarget
+  if (lane.scrollHeight - lane.scrollTop - lane.clientHeight < 120) emit('more', stage)
+}
 </script>
 
 <template>
@@ -87,10 +94,10 @@ function drop(event, stage) {
       <header class="flex min-h-11 items-center gap-2 px-2.5">
         <Icon :name="markerFor(lane.value).icon" :class="markerFor(lane.value).color" class="size-4 shrink-0" />
         <h2 :id="'pipeline-stage-' + index" class="min-w-0 flex-1 break-words text-sm font-semibold">{{ lane.label }}</h2>
-        <Badge :label="String(lane.rows.length)" class="tabular-nums" />
+        <Badge :label="String(lane.rows.length) + (moreByStage?.[lane.value] != null ? '+' : '')" class="tabular-nums" />
       </header>
 
-      <div class="grid content-start gap-2 px-2 pb-2">
+      <div class="pipeline-lane-list" :aria-busy="loadingLanes.has(lane.value)" @scroll.passive="nearBottom($event, lane.value)">
         <p v-if="!lane.rows.length" class="px-1 pt-2 text-xs text-ink-gray-6">No leads in this stage</p>
         <article v-for="row in lane.rows" :key="row.name" class="pipeline-card"
           :class="{ 'pipeline-card-selected': selected.includes(row.name), 'opacity-50': dragging === row.name }"
@@ -127,6 +134,9 @@ function drop(event, stage) {
             </span>
           </div>
         </article>
+        <Button v-if="moreByStage?.[lane.value] != null" variant="ghost" size="sm" icon-left="lucide-chevrons-down"
+          :aria-label="'Load more leads in ' + lane.label" :disabled="busy" :loading="loadingLanes.has(lane.value)"
+          class="justify-self-start" @click="emit('more', lane.value)">Load more</Button>
       </div>
     </section>
   </div>
@@ -134,14 +144,21 @@ function drop(event, stage) {
 
 <style scoped>
 .lead-pipeline {
-  @apply grid grid-flow-col gap-2.5 overflow-x-auto pb-2;
+  @apply grid grid-flow-col gap-2.5 overflow-x-auto pb-2 lg:min-h-0 lg:flex-1;
+  height: clamp(20rem, 56dvh, 34rem);
   grid-auto-columns: minmax(clamp(12.5rem, 62vw, 13.25rem), 1fr);
   scrollbar-width: thin;
   scrollbar-color: var(--outline-gray-3) transparent;
 }
+@media (min-width: 1024px) {
+  .lead-pipeline { height: auto; }
+}
 .pipeline-lane {
-  @apply min-w-0 rounded-6 border border-outline-gray-1 bg-surface-gray-1;
-  min-height: clamp(20rem, 51dvh, 34rem);
+  @apply flex min-h-0 min-w-0 flex-col rounded-6 border border-outline-gray-1 bg-surface-gray-1;
+}
+.pipeline-lane-list {
+  @apply grid min-h-0 flex-1 content-start gap-2 overflow-y-auto px-2 pb-2;
+  scrollbar-width: thin;
 }
 .pipeline-drop-target {
   @apply border-outline-blue-4 bg-surface-blue-1;

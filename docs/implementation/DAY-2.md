@@ -71,7 +71,7 @@ An empty or unknown denominator displays an unavailable rate. The manager dashbo
 ## Remaining scope and Day 3
 
 - A channel has one active verified recipient per lead. To use the parent or guardian's number, a manager can establish a new recipient revision on that channel and record its verification and consent. The lead profile retains the applicant and alternate contact details.
-- The pipeline groups the current page of up to 50 records. Private views are specific to Admissions Connect. Duplicate review records a disposition in the lead audit. Merging remains optional.
+- The lead table uses pages of up to 50 records. Pipeline stages load their own batches as you scroll, and the board fills the desktop workspace. Private views are specific to Admissions Connect. Duplicate review records a disposition in the lead audit. Merging remains optional.
 - CSV imports allow at most 100 records per file. Exports allow up to 5,000 rows and include operational lead fields. Campaign targeting considers up to 1,000 candidates and a preview contains up to 200 recipients. Unsent campaign work can be cancelled. Pause and call campaigns remain optional.
 - Some older records lack audited stage history or a dispatch timestamp. Reports use the available recorded state or request timestamp for those records. Historical ownership and communication outcomes should be spot-checked during Day 3.
 - From this checkout, run `npm.cmd --prefix frontend run build` and `docker compose up -d app`. Wait for port 8000 to respond. Use the demo manager and counsellor accounts from the local setup guide. Review a campaign with a second authorized manager. Run host and site verification again after any migrations.
