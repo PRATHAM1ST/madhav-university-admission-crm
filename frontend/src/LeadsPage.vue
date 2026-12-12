@@ -1,7 +1,9 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Alert, Badge, Button, Checkbox, DatePicker, Dialog, Icon, Popover, Select, Skeleton, TabButtons, TextInput } from 'frappe-ui'
 import { call, date, tone } from './api'
+
+const LeadPipeline = defineAsyncComponent(() => import('./LeadPipeline.vue'))
 
 const props = defineProps({
   boot: Object, revision: Number, initialFilters: Object,
@@ -42,8 +44,6 @@ const stageChange = ref(null)
 const lostReason = ref('')
 const csvText = ref('')
 const csvPreview = ref(null)
-const dragging = ref('')
-const dragTarget = ref('')
 const searchInput = ref(null)
 const rows = computed(() => data.value?.items || [])
 const stages = computed(() => props.boot.stages)
@@ -165,13 +165,6 @@ function requestStage(row, stage) {
   else applyStage()
 }
 
-function drop(stage) {
-  const row = rows.value.find(item => item.name === dragging.value)
-  dragging.value = ''
-  dragTarget.value = ''
-  requestStage(row, stage)
-}
-
 async function applyStage() {
   const { row, stage } = stageChange.value || {}
   if (!stage || saving.value) return
@@ -261,7 +254,7 @@ function cell(row, field) {
       </div>
     </header>
 
-    <div class="grid gap-3 rounded-8 border border-outline-gray-2 p-3">
+    <div class="grid gap-3 rounded-8 py-3">
       <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Lead controls">
         <TextInput ref="searchInput" v-model="filters.search" type="search" aria-label="Search leads"
           placeholder="Search leads" class="w-full min-w-0 sm:max-w-sm sm:flex-1 sm:basis-48" maxlength="120">
@@ -345,29 +338,8 @@ function cell(row, field) {
           </tbody>
         </table>
       </div>
-      <div v-else class="grid auto-cols-[minmax(13rem,1fr)] grid-flow-col gap-3 overflow-x-auto pb-3" aria-label="Admissions pipeline">
-        <section v-for="stage in stages" :key="stage" class="min-h-52 rounded-8 border bg-surface-gray-1 p-2.5"
-          :class="dragTarget === stage ? 'border-outline-blue-4' : 'border-outline-gray-2'"
-          @dragover.prevent="dragTarget = stage" @drop.prevent="drop(stage)">
-          <h2 class="flex min-h-8 items-center justify-between gap-2 px-1 pb-2 text-sm font-semibold">
-            {{ stageLabels[stage] || stage }} <span class="text-xs tabular-nums text-ink-gray-6">{{ rows.filter(row => (row.uc_stage || 'New') === stage).length }}</span>
-          </h2>
-          <article v-for="row in rows.filter(item => (item.uc_stage || 'New') === stage)" :key="row.name" :draggable="!loading && !saving"
-            class="mb-2 grid gap-2 rounded-8 border border-outline-gray-2 bg-surface-base p-3"
-            @dragstart="dragging = row.name; $event.dataTransfer.setData('text/plain', row.name); $event.dataTransfer.effectAllowed = 'move'"
-            @dragend="dragging = ''; dragTarget = ''">
-            <div class="flex items-start justify-between gap-1">
-              <RouterLink :to="{ name: 'lead', params: { id: row.name } }" class="break-words text-sm font-semibold hover:underline">{{ row.lead_name }}</RouterLink>
-              <Checkbox v-if="boot.is_manager" :model-value="selected.includes(row.name)" :disabled="loading" :aria-label="`Select ${row.lead_name}`" @update:model-value="checked => select(row.name, checked)" />
-            </div>
-            <p class="break-words text-sm text-ink-gray-6">{{ row.uc_programme || 'Programme unset' }}</p>
-            <p v-if="row.uc_priority === 'High'" class="text-xs font-medium">High priority</p>
-            <Select :aria-label="`Move ${row.lead_name} to stage`" :model-value="null" placeholder="Move to stage" size="sm"
-              :disabled="saving || loading" class="w-full" :options="stageOptions.filter(option => option.value !== stage)"
-              @update:model-value="target => requestStage(row, target)" />
-          </article>
-        </section>
-      </div>
+      <LeadPipeline v-else :rows="rows" :stages="stageOptions" :selected="selected" :selectable="boot.is_manager"
+        :busy="loading || saving" @move="requestStage" @select="select" />
     </section>
     <footer class="flex flex-wrap items-center justify-between gap-2 text-sm text-ink-gray-6">
       <span role="status">{{ rows.length ? `Showing ${offset + 1}–${offset + rows.length}` : '0 enquiries' }}</span>
