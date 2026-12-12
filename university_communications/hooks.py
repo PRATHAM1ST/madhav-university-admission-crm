@@ -27,6 +27,7 @@ override_whitelisted_methods = {
 override_whitelisted_methods["crm.api.notifications.get_notifications"] = "university_communications.activity.native_notifications"
 doc_events = {
     "Assignment Rule": {"validate": "university_communications.assignments.validate_assignment_rule"},
+    "Comment": {"after_insert": "university_communications.notifications.note_changed"},
     "CRM Exotel Settings": {"before_validate": "university_communications.native.validate_exotel_settings"},
     "UC Template": {"validate": "university_communications.whatsapp.reset_changed_template"},
     "CRM Lead": {

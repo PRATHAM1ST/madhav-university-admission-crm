@@ -7,7 +7,7 @@ from frappe.defaults import get_user_default, set_user_default
 from university_communications.permissions import require_staff
 
 KEY = "uc_communication_dock_v1"
-PANELS = {"whatsapp", "calling", "sms"}
+PANELS = {"whatsapp", "calling", "sms", "reference"}
 
 
 @frappe.whitelist()

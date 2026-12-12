@@ -200,6 +200,8 @@ def wrap_up(name, outcome, note="", follow_up=None, stage=None, next_action="", 
 
 @frappe.whitelist(methods=["POST"])
 def simulate_inbound(phone, event_key, scenario="Connected"):
+    from university_communications.notifications import lead_changed, lead_owner, notify
+
     require_manager()
     if scenario not in ("Connected", "Ringing", "Missed"):
         frappe.throw("Choose an inbound simulation.")
@@ -224,7 +226,7 @@ def simulate_inbound(phone, event_key, scenario="Connected"):
         "channel": "Voice", "phone_e164": caller, "mapping_status": "Verified", "provider_account": account,
     }, pluck="lead", distinct=True, limit=2)
     lead = require_lead(matches[0]) if len(matches) == 1 else None
-    team = {user.name: user for user in counsellors()} if lead else {}
+    team = {user.name: user for user in counsellors() if user.available} if lead else {}
     receiver = team.get(lead.lead_owner) if lead else None
     route = "Admissions desk"
     if receiver:
@@ -246,6 +248,7 @@ def simulate_inbound(phone, event_key, scenario="Connected"):
         "receiver": receiver.name if receiver else None, "reference_doctype": "CRM Lead",
         "reference_docname": lead.name if lead else None, "start_time": now, "end_time": now if state != "Ringing" else None,
         "duration": 42 if state == "Completed" else 0, "uc_route": route,
+        "uc_connected_at": now if state == "Completed" else None,
     }).insert(ignore_permissions=True)
     if lead:
         frappe.get_doc({
@@ -254,11 +257,17 @@ def simulate_inbound(phone, event_key, scenario="Connected"):
             "reason": "Synthetic playback sample." if state == "Completed" else "No simulated connection.",
         }).insert(ignore_permissions=True)
     audit("Inbound call simulated", lead=call.reference_docname, target=call.name, reason=route)
+    if lead:
+        notify("Missed call" if state == "No Answer" else "Incoming call", "CRM Lead", lead.name,
+               [receiver.name if receiver else lead_owner(lead.name)], source=call.name)
+    lead_changed(call.reference_docname, "communication", receiver.name if receiver else None)
     return {"call_log": call.name, "route": route, "lead": call.reference_docname, "agent": receiver.full_name if receiver else None}
 
 
 @frappe.whitelist(methods=["POST"])
 def inbound_action(name, action):
+    from university_communications.notifications import lead_changed, notify
+
     doc = permitted_log(name, write=True)
     if doc.type != "Incoming" or doc.receiver != frappe.session.user:
         frappe.throw("This incoming call was assigned to another counsellor.", frappe.PermissionError)
@@ -284,6 +293,9 @@ def inbound_action(name, action):
         if recording:
             frappe.db.set_value("UC Recording Asset", recording, "state", "Ready" if action == "End" else "Absent")
     frappe.db.set_value("CRM Call Log", name, values)
+    if action == "Miss":
+        notify("Missed call", "CRM Lead", doc.reference_docname, [doc.receiver], source=name)
+    lead_changed(doc.reference_docname, "communication", doc.receiver)
     doc.reload()
     return call_rows([], [doc])[0]
 

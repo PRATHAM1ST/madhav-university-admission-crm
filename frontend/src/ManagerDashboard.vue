@@ -86,20 +86,23 @@ function closeDetail(restoreFocus = true) {
   if (restoreFocus) drillTrigger?.focus()
 }
 
-async function load(filters = {}) {
+async function load(filters = {}, { quiet = false } = {}) {
+  if (quiet && busy.value) return
   const id = ++dashboardRequest
   const requested = { ...filters }
-  closeDetail(false)
-  busy.value = true
-  error.value = ''
+  if (!quiet) {
+    closeDetail(false)
+    busy.value = true
+    error.value = ''
+  }
   try {
     const result = await call('analytics.dashboard', requested)
     if (id !== dashboardRequest) return
     applied.value = { ...requested, start: result.start, end: result.end }
-    selected.value = { ...Object.fromEntries(Object.keys(fields).map(key => [key, ''])), ...applied.value }
+    if (!quiet) selected.value = { ...Object.fromEntries(Object.keys(fields).map(key => [key, ''])), ...applied.value }
     report.value = result
   } catch (err) {
-    if (id === dashboardRequest) error.value = err.message
+    if (id === dashboardRequest && !quiet) error.value = err.message
   } finally {
     if (id === dashboardRequest) busy.value = false
   }
@@ -133,7 +136,7 @@ function showMember(member, metric, label) {
   showList(metric, `${member.label} · ${label}`, '', { counsellor: member.name })
 }
 
-watch(() => props.revision, () => load(applied.value))
+watch(() => props.revision, () => load(applied.value, { quiet: true }))
 onMounted(() => load())
 </script>
 

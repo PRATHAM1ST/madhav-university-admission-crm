@@ -1,7 +1,9 @@
+from datetime import timedelta
 from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import now_datetime
 
 from university_communications import api
 
@@ -43,3 +45,17 @@ class TestNotificationsDay2(FrappeTestCase):
         self.assertFalse(any(item.document_name == lead for item in notifications.inbox()["items"]))
         with self.assertRaises(frappe.PermissionError):
             require_lead(lead)
+
+    def test_due_reminder_is_persisted_once_and_mark_all(self):
+        from university_communications import notifications, productivity
+
+        frappe.set_user("Administrator")
+        self.addCleanup(frappe.set_user, "Administrator")
+        lead = api.create_lead("Fictional reminder", "Example programme", "+910000001982")["name"]
+        task = productivity.create_task(lead, now_datetime() + timedelta(minutes=12), notes="Fictional note")["name"]
+        notifications.sweep_reminders()
+        notifications.sweep_reminders()
+        rows = [row for row in notifications.inbox()["items"] if row.document_name == task]
+        self.assertEqual([row.title for row in rows], ["Follow-up reminder"])
+        notifications.mark_read()
+        self.assertEqual(notifications.inbox()["unread"], 0)

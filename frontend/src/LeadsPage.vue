@@ -326,7 +326,7 @@ function cell(row, field) {
           <select v-if="!stageChange?.row" v-model="stageChange.stage" :disabled="saving" required aria-label="Target stage" class="rounded border-outline-gray-2 text-sm"><option value="">Choose a stage</option><option v-for="stage in stages" :key="stage" :value="stage">{{ stageLabels[stage] || stage }}</option></select>
           <label v-if="stageChange?.stage === 'Not interested'" class="grid gap-1 text-sm">Reason<select v-model="lostReason" required class="rounded border-outline-gray-2 text-sm"><option value="">Choose a reason</option><option v-for="reason in boot.lost_reasons" :key="reason">{{ reason }}</option></select></label>
         </template>
-        <TextInput v-if="modal === 'save'" v-model="label" label="View name" required maxlength="60" />
+        <label v-if="modal === 'save'" class="grid gap-1 text-sm">View name<TextInput v-model="label" required maxlength="60" /></label>
         <select v-if="modal === 'delete'" v-model="label" required aria-label="Saved view" class="rounded border-outline-gray-2 text-sm"><option v-for="view in saved" :key="view.label">{{ view.label }}</option></select>
         <template v-if="modal === 'import'">
           <p class="text-sm">Use <code>first_name,programme,phone</code> headers. Optional columns are <code>last_name,email,city,cycle,source</code>. Up to 100 fictional enquiries.</p>

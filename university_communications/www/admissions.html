@@ -6,10 +6,10 @@
   <meta name="csrf-token" content="{{ csrf_token }}">
   <title>Admissions Connect</title>
   <link rel="icon" type="image/svg+xml" href="/assets/university_communications/images/mark.svg">
-  <link rel="stylesheet" href="/assets/university_communications/admissions/app.css?v={{ asset_version }}">
+  {% if entry_file %}<link rel="stylesheet" href="/assets/university_communications/admissions/app.css?v={{ asset_version }}">{% endif %}
 </head>
 <body>
-  <div id="app"><p>Opening Admissions Connect…</p></div>
-  <script type="module" src="/assets/university_communications/admissions/app.js?v={{ asset_version }}"></script>
+  <div id="app"><p>{{ 'Opening Admissions Connect…' if entry_file else 'The Admissions Connect frontend bundle is unavailable.' }}</p></div>
+  {% if entry_file %}<script type="module" src="/assets/university_communications/admissions/{{ entry_file }}"></script>{% endif %}
 </body>
 </html>

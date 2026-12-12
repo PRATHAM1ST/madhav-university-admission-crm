@@ -8,6 +8,7 @@ from university_communications.api import checked_text
 from university_communications.domain import CHANNELS, fingerprint, normalize_phone
 from university_communications.permissions import is_manager, require_lead, require_manager
 from university_communications.policy import audit, current_endpoint, eligibility
+from university_communications.notifications import lead_changed, lead_owner, notify
 
 PURPOSE = "Admissions updates"
 ENDPOINT_FIELDS = ["name", "channel", "phone_e164", "mapping_status", "verification_evidence", "verified_at",
@@ -73,6 +74,7 @@ def verify_recipient(lead, endpoint, evidence):
     frappe.db.set_value("UC Endpoint", doc.name, {"mapping_status": "Verified", "verification_evidence": evidence,
                         "verified_at": now_datetime(), "verified_by": frappe.session.user})
     audit("Recipient verified", lead=lead, target=doc.name, reason=evidence)
+    lead_changed(lead)
     return {"name": doc.name}
 
 
@@ -100,4 +102,6 @@ def correct_recipient(lead, channel, endpoint, phone, evidence):
         "identity_type": "E164", "external_identity": phone, "phone_e164": phone, "mapping_status": "Review",
     }).insert(ignore_permissions=True)
     audit("Recipient corrected", lead=lead, target=recipient.name, reason=evidence)
+    notify(f"{channel} recipient needs verification", "CRM Lead", lead, [lead_owner(lead)], source=recipient.name)
+    lead_changed(lead)
     return {"name": recipient.name}

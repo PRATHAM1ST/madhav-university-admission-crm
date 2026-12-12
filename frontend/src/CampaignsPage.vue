@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onUnmounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { Alert, Badge, Button, Spinner } from 'frappe-ui'
 import { call, date, tone } from './api'
 
@@ -17,6 +18,17 @@ const busy = ref(false)
 const error = ref('')
 const notice = ref('')
 let request
+let originalDraft = ''
+const draftChanged = () => draft.value && JSON.stringify(draft.value) !== originalDraft
+const removeGuard = useRouter().beforeEach(() => !draftChanged() || window.confirm('Discard unsaved campaign changes?'))
+
+function warnOnUnload(event) {
+  if (draftChanged()) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+window.addEventListener('beforeunload', warnOnUnload)
 
 const channels = ['WhatsApp', 'SMS']
 const audienceFields = [
@@ -81,7 +93,11 @@ watch(() => props.campaignId, id => {
   load(id)
 }, { immediate: true })
 watch(() => props.refreshKey, () => { if (!busy.value) load() })
-onUnmounted(() => request?.abort())
+onUnmounted(() => {
+  removeGuard()
+  request?.abort()
+  window.removeEventListener('beforeunload', warnOnUnload)
+})
 
 async function edit() {
   const row = campaign.value
@@ -93,6 +109,7 @@ async function edit() {
       ...(detail.value?.audience_filters || {}) },
     fixedLeads: detail.value?.audience_filters == null && legacyLeads.length ? legacyLeads : [],
   }
+  originalDraft = JSON.stringify(draft.value)
   error.value = ''
   if (!Object.keys(audienceOptions.value).length) {
     try { audienceOptions.value = await call('campaigns.audience_options') }

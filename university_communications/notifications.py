@@ -38,6 +38,11 @@ def task_changed(doc, method=None):
         lead_changed(doc.reference_name, "workflow", doc.allocated_to)
 
 
+def note_changed(doc, method=None):
+    if doc.reference_doctype == "CRM Lead" and doc.comment_type == "Comment":
+        lead_changed(doc.reference_name, "workflow")
+
+
 def notify(kind, doctype, name, users, *, source=None, details=None):
     if doctype not in ROUTES or not name or frappe.flags.in_install:
         return

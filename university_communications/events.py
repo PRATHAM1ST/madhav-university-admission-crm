@@ -3,6 +3,7 @@ from frappe.utils import get_datetime, now_datetime
 from university_communications.api import lock
 from university_communications.domain import VOICE_TERMINAL, fingerprint, project_status
 from university_communications.providers import get_provider
+from university_communications.notifications import lead_changed, notify
 
 
 def apply_receipt(name, status, event_key):
@@ -27,6 +28,9 @@ def apply_receipt(name, status, event_key):
     if next_state == doc.state:
         return {"name": name, "state": next_state, "duplicate": False}
     frappe.db.set_value("UC Outbox", name, {"state": next_state, "reason": "Simulated receipt: " + status})
+    if next_state == "Failed":
+        notify("Communication failed", "CRM Lead", doc.lead, [doc.requested_by], source=name)
+    lead_changed(doc.lead, "communication", doc.requested_by)
     if doc.crm_call_log and next_state != "Accepted":
         values = {"status": next_state}
         occurred = now_datetime()

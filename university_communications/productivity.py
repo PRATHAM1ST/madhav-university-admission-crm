@@ -56,14 +56,16 @@ def check_task_permission(row, lead_id, *, write=False):
 
 def permitted_task(name, *, write=False):
     require_staff()
-    filters = {"name": name, "reference_type": "CRM Lead", "uc_follow_up": 1}
-    lead_id = frappe.db.get_value("ToDo", filters, "reference_name")
-    if not lead_id:
+    stub = frappe.db.get_value("ToDo", {"name": name, "reference_type": "CRM Lead"},
+                               ["reference_name", "uc_follow_up"], as_dict=True)
+    if not stub or not stub.reference_name:
         frappe.throw("This admissions task is unavailable.", frappe.PermissionError)
     # Lock the lead first, matching reassignment and the lead workspace.
-    lead = require_lead(lead_id, write=write, for_update=write)
+    lead = require_lead(stub.reference_name, write=write, for_update=write)
+    if not stub.uc_follow_up:
+        frappe.throw("This task is not an admissions follow-up.")
     row = frappe.get_doc("ToDo", name, for_update=write)
-    check_task_permission(row, lead_id, write=write)
+    check_task_permission(row, lead.name, write=write)
     return row, lead
 
 
@@ -84,6 +86,8 @@ def task(name):
 @frappe.whitelist(methods=["POST"])
 def create_task(lead, due, kind="Follow-up", priority="Medium", notes="", request_key=None):
     applicant = require_lead(lead, write=True, for_update=True)
+    if not applicant.lead_owner:
+        frappe.throw("Assign this enquiry before scheduling a follow-up.")
     if kind not in KINDS or priority not in PRIORITIES:
         frappe.throw("Choose a valid task type and priority.")
     notes = checked_text(notes, "Task notes", 2000, required=False)
@@ -97,7 +101,7 @@ def create_task(lead, due, kind="Follow-up", priority="Medium", notes="", reques
     due = due_time(due)
     row = frappe.get_doc({
         "doctype": "ToDo", "reference_type": "CRM Lead", "reference_name": lead,
-        "assigned_by": frappe.session.user, "allocated_to": applicant.lead_owner or frappe.session.user,
+        "assigned_by": frappe.session.user, "allocated_to": applicant.lead_owner,
         "status": "Open", "priority": priority, "description": escape(notes or kind),
         "date": due.date(), "uc_due_at": due, "uc_follow_up": 1, "uc_task_kind": kind,
     }).insert(set_name=name)

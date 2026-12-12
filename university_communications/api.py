@@ -46,7 +46,7 @@ def render_for_lead(template, lead):
 @frappe.whitelist()
 def bootstrap():
     require_staff()
-    return {"user": frappe.session.user, "full_name": frappe.db.get_value("User", frappe.session.user, "full_name"), "is_manager": is_manager(), "mode": "Dummy", "stages": STAGES, "lost_reasons": LOST_REASONS, "can_export": is_manager() and frappe.has_permission("CRM Lead", "export"), "site_timezone": frappe.db.get_single_value("System Settings", "time_zone"), "templates": approved_templates(), "programmes": sorted({x.uc_programme for x in frappe.get_list("CRM Lead", fields=["uc_programme"], limit_page_length=1000) if x.uc_programme})}
+    return {"user": frappe.session.user, "full_name": frappe.db.get_value("User", frappe.session.user, "full_name"), "is_manager": is_manager(), "mode": "Dummy", "stages": STAGES, "lost_reasons": LOST_REASONS, "can_export": is_manager() and frappe.has_permission("CRM Lead", "export"), "site_timezone": frappe.db.get_single_value("System Settings", "time_zone"), "site": frappe.local.site, "realtime_port": cint(frappe.conf.get("uc_realtime_port")), "templates": approved_templates(), "programmes": sorted({x.uc_programme for x in frappe.get_list("CRM Lead", fields=["uc_programme"], limit_page_length=1000) if x.uc_programme})}
 
 
 @frappe.whitelist()
@@ -141,7 +141,9 @@ def create_lead(first_name, programme, phone, last_name="", email="", city="", c
     doc.insert()
     create_endpoints(doc)
     audit("Lead created", lead=doc.name, target=doc.name)
-    return {"name": doc.name, "existing": False}
+    from university_communications.lead_workspace import duplicates
+
+    return {"name": doc.name, "existing": False, "possible_matches": len(duplicates(doc.name))}
 
 
 def create_endpoints(lead, *, verified_fixture=False):
@@ -206,24 +208,16 @@ def add_note(lead, content, follow_up=None):
 
 
 @frappe.whitelist(methods=["POST"])
-def complete_task(name):
-    task = frappe.get_doc("ToDo", name)
-    if task.reference_type != "CRM Lead" or not task.uc_follow_up:
-        frappe.throw("This task is not an admissions follow-up.")
-    doc = require_lead(task.reference_name, write=True, for_update=True)
-    task.reload()
-    if task.status == "Closed":
-        return {"name": name}
-    task.status = "Closed"
-    task.save(ignore_permissions=True)
-    pending = frappe.db.get_value("ToDo", {"reference_type": "CRM Lead", "reference_name": doc.name, "status": "Open", "uc_follow_up": 1}, "uc_due_at", order_by="uc_due_at asc")
-    doc.uc_next_follow_up = get_datetime(pending) if pending else None
-    doc.save()
-    return {"name": name}
+def complete_task(name, outcome=""):
+    from university_communications.productivity import finish_task
+
+    return finish_task(name, outcome)
 
 
 @frappe.whitelist(methods=["POST"])
 def record_consent(lead, channel, action, evidence, event_key=None, source="Recorded evidence", recipient=None):
+    from university_communications.notifications import lead_changed, lead_owner, notify
+
     require_lead(lead, write=True)
     if channel not in CHANNELS or action not in ("Grant", "Revoke"):
         frappe.throw("Choose a valid channel and consent action.")
@@ -251,6 +245,8 @@ def record_consent(lead, channel, action, evidence, event_key=None, source="Reco
         frappe.get_doc({"doctype": "UC Suppression", "scope_key": key, "lead": lead, "endpoint": endpoint, "channel": channel, "active": 1, "reason": evidence, "effective_at": now_datetime()}).insert(ignore_permissions=True)
     if action == "Revoke":
         frappe.db.sql("update `tabUC Outbox` set state='Suppressed', reason=%s where endpoint=%s and state='Queued'", ("Recipient opted out before dispatch.", endpoint))
+        notify(f"{channel} consent revoked", "CRM Lead", lead, [lead_owner(lead)], source=event.name)
+    lead_changed(lead)
     audit("Consent " + action.lower(), lead=lead, target=event.name, reason=evidence)
     return {"name": event.name}
 
@@ -362,6 +358,7 @@ def simulate_receipt(name, status, event_key=None):
 
 @frappe.whitelist(methods=["POST"])
 def simulate_incoming(lead, content, event_key=None):
+    from university_communications.notifications import lead_changed, lead_owner, notify
     from university_communications.providers import meta_envelope, meta_signature, read_meta_event
 
     require_lead(lead, write=True)
@@ -391,6 +388,8 @@ def simulate_incoming(lead, content, event_key=None):
     # A reply does not grant or restore consent. An explicit stop revokes it.
     if content.strip().casefold() in {"stop", "unsubscribe", "opt out"}:
         record_consent(lead, "WhatsApp", "Revoke", "Simulated inbound opt-out: " + content, "inbound-" + doc.name, source="WhatsApp opt-out", recipient=endpoint)
+    notify("Incoming WhatsApp message", "CRM Lead", lead, [lead_owner(lead)], source=doc.name)
+    lead_changed(lead)
     return {"name": doc.name}
 
 

@@ -1,28 +1,33 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Alert, Avatar, Badge, Button, Dialog, FrappeUIProvider, Icon, Select,
   Sidebar, SidebarItem, SidebarLabel, Spinner,
 } from 'frappe-ui'
-import LeadDetail from './LeadDetail.vue'
 import LeadTable from './LeadTable.vue'
 import LeadsPage from './LeadsPage.vue'
 import CounsellorDashboard from './CounsellorDashboard.vue'
 import CallConsole from './CallConsole.vue'
 import CallHistory from './CallHistory.vue'
 import DistributionDialog from './DistributionDialog.vue'
-import CampaignsPage from './CampaignsPage.vue'
 import PerformanceView from './PerformanceView.vue'
-import ManagerDashboard from './ManagerDashboard.vue'
+import NotificationCenter from './NotificationCenter.vue'
 import ReferencePanel from './ReferencePanel.vue'
 import WorkspaceDialog from './WorkspaceDialog.vue'
+import WorkspaceErrorBoundary from './WorkspaceErrorBoundary.vue'
 import ConversationsPage from './ConversationsPage.vue'
 import ProvidersPage from './ProvidersPage.vue'
 import WorkflowPage from './WorkflowPage.vue'
 import { call } from './api'
 
 import { navigation } from './router'
+import { startWorkspaceRealtime } from './workspaceRealtime'
+import { callDrafts, drafts } from './leadWorkspace'
+
+const LeadDetail = defineAsyncComponent(() => import('./LeadDetail.vue'))
+const ManagerDashboard = defineAsyncComponent(() => import('./ManagerDashboard.vue'))
+const CampaignsPage = defineAsyncComponent(() => import('./CampaignsPage.vue'))
 
 const router = useRouter()
 const currentRoute = useRoute()
@@ -48,6 +53,7 @@ const presentedInbound = new Set()
 const performanceRevision = ref(0)
 const analyticsRevision = ref(0)
 const campaignRevision = ref(0)
+const notificationRevision = ref(0)
 const referenceRevision = ref(0)
 const referenceLead = ref('')
 const availableNav = computed(() => navigation
@@ -59,7 +65,7 @@ const rows = computed(() => data.value?.items || [])
 let pageRequest
 let feedbackTimer
 let pollTimer
-let callTimer
+let stopRealtime
 let readingActive = false
 const pendingSends = new Map()
 
@@ -84,6 +90,15 @@ function focusWorkspace() {
   document.getElementById('workspace-content')?.focus()
 }
 
+function keepDrafts(event) {
+  const writing = [...drafts.values()].some(draft => draft.reply?.trim() || draft.attachment || draft.template)
+    || [...callDrafts.values()].some(draft => draft.note || draft.outcome || draft.followUp || draft.nextAction)
+  if (writing) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+
 function route() {
   if (!boot.value) return
   if (currentRoute.meta.manager && !boot.value.is_manager) {
@@ -105,6 +120,25 @@ function route() {
   referenceLead.value = ''
   clearTimeout(pollTimer)
   load()
+}
+
+function refreshWorkspace(scopes) {
+  const all = scopes.has('all')
+  const communication = scopes.has('communication')
+  const workflow = scopes.has('workflow')
+  const access = scopes.has('access')
+  if (all || access || scopes.has('notifications')) notificationRevision.value++
+  if (all || communication || access || scopes.has('voice')) pollActiveCall()
+  if (access && consoleCall.value) {
+    const active = consoleCall.value
+    const target = active.lead?.name || active.initial?.lead
+    if (target) call('lead_workspace.recent_leads', { names: JSON.stringify([target]) }).then(rows => {
+      if (!rows.length && consoleCall.value === active) consoleCall.value = null
+    }).catch(() => {})
+  }
+  if (all || access || workflow || communication || (scopes.has('campaigns') && page.value === 'campaigns')) {
+    load({ quiet: true })
+  }
 }
 
 async function load({ quiet = false } = {}) {
@@ -166,20 +200,22 @@ async function load({ quiet = false } = {}) {
 watch(() => currentRoute.fullPath, route)
 
 onMounted(async () => {
+  window.addEventListener('beforeunload', keepDrafts)
   busy.value = true
   try {
     boot.value = await call('bootstrap')
     try { recentIds.value = JSON.parse(sessionStorage.getItem('uc-recent-ids:' + boot.value.user)) || [] } catch { /* optional storage */ }
     route()
     pollActiveCall()
-    callTimer = setInterval(pollActiveCall, 4500)
+    stopRealtime = startWorkspaceRealtime(boot.value, refreshWorkspace)
   }
   catch (err) { error.value = err.message; busy.value = false }
 })
 onUnmounted(() => {
+  window.removeEventListener('beforeunload', keepDrafts)
   pageRequest?.abort()
   for (const timer of [feedbackTimer, pollTimer]) clearTimeout(timer)
-  clearInterval(callTimer)
+  stopRealtime?.()
 })
 
 function paginate(direction) {
@@ -297,7 +333,8 @@ function newLead() {
     { key: 'source', label: 'Source', value: 'Manual enquiry', required: true, maxlength: 80 },
   ], 'Create lead', async values => {
     const result = await call('create_lead', { ...values, source_key }, true)
-    notify('Enquiry saved')
+    const matches = result.possible_matches || 0
+    notify(matches ? `Enquiry saved · ${matches} possible ${matches === 1 ? 'match' : 'matches'}` : 'Enquiry saved', matches ? 'amber' : 'green')
     go(`lead/${result.name}`)
   })
 }
@@ -433,41 +470,45 @@ async function signOut() {
           <div class="flex items-center gap-2 text-base"><Button class="mobile-nav" variant="ghost" icon="lucide-menu" aria-label="Open navigation" @click="menu = true" /><button class="text-ink-gray-6 hover:underline" @click="go('leads')">Admissions</button><Icon name="lucide-chevron-right" class="size-3.5 text-ink-gray-5" /><span class="font-medium">{{ pageTitle }}</span></div>
           <div class="flex items-center gap-2">
             <Button v-if="activeVoice?.record" variant="outline" :icon-left="activeVoice.record.direction === 'Incoming' ? 'lucide-phone-incoming' : 'lucide-phone'" @click="openCall(activeVoice.record)">{{ activeVoice.record.state === 'Unknown' ? 'Call awaiting review' : 'Active call' }} · {{ activeVoice.record.lead_name }}</Button>
-            <Badge label="Simulation mode" theme="amber" /><Button icon="lucide-refresh-cw" variant="ghost" aria-label="Refresh workspace" @click="load({ quiet: true }); pollActiveCall()" />
+            <Badge label="Simulation mode" theme="amber" />
+            <NotificationCenter :revision="notificationRevision" @open="go" />
+            <Button icon="lucide-refresh-cw" variant="ghost" aria-label="Refresh workspace" @click="refreshWorkspace(new Set(['all']))" />
           </div>
         </header>
         <main id="workspace-content" class="workspace-scroll p-4 sm:p-6" tabindex="-1">
           <Alert v-if="error" theme="red" :title="error" />
-          <PerformanceView v-if="page === 'performance'" :manager="boot.is_manager" :stages="boot.stages" :revision="performanceRevision" @notice="notify" />
-          <ManagerDashboard v-else-if="page === 'analytics'" :revision="analyticsRevision" @open-lead="id => go({ name: 'lead', params: { id } })" />
-          <div v-else-if="page === 'reference'" class="mx-auto grid max-w-screen-lg gap-5">
-            <header><h1 class="text-2xl font-semibold">Reference library</h1><p class="mt-1.5 text-ink-gray-6">Find programme details, shared guidance and your personal notes.</p></header>
-            <ReferencePanel :manager="boot.is_manager" :revision="referenceRevision" />
-          </div>
-          <CounsellorDashboard v-else-if="page === 'today' || page === 'task' || (page === 'followups' && !boot.is_manager)"
-            :tasks-only="page !== 'today'" :task-id="page === 'task' ? currentRoute.params.id : ''"
-            :recent-leads="recentLeads" :revision="productivityRevision" @open-lead="openLeadPanel" @open-performance="go('performance')" />
-          <LeadsPage v-else-if="page === 'leads'" :boot="boot" :revision="leadListRevision" :initial-filters="currentRoute.query" @new="newLead" @distribute="distribution = $event" @notice="notify" />
-          <div v-else-if="busy && !data && page !== 'workflow'" class="grid place-items-center py-24"><Spinner class="size-5" /></div>
-          <LeadDetail v-else-if="page === 'lead' && data" :key="leadId" :initial-panel="currentRoute.query.panel" :data="data" :boot="boot" :sending="sending" @action="leadAction" @send="sendMessage" @refresh="refreshCommunication" @templates="refreshTemplates" @update="updateLead" />
-          <div v-else-if="page === 'followups' && data" class="mx-auto grid max-w-screen-xl gap-5">
-            <header><h1 class="text-2xl font-semibold">Scheduled follow-ups</h1><p class="mt-1.5 text-ink-gray-6">Open follow-ups in due order. All times are in IST.</p></header>
-            <section class="rounded-8 border border-outline-gray-2">
-              <LeadTable v-if="rows.length" :rows="rows" :user="boot.user" />
-              <p v-else class="p-8 text-center text-ink-gray-6">No scheduled follow-ups.</p>
-              <div class="flex justify-end gap-2 border-t border-outline-gray-2 p-2">
-                <Button variant="ghost" :disabled="offset === 0" @click="paginate(-1)">Previous</Button>
-                <Button variant="ghost" :disabled="!data.has_more" @click="paginate(1)">Next</Button>
-              </div>
-            </section>
-          </div>
-          <CallHistory v-else-if="page === 'calls' && data" :items="data.items" :manager="boot.is_manager" @open="openCall" @inbound="inboundCall" />
-          <ConversationsPage v-else-if="page === 'conversations' && data" :data="data" />
-          <CampaignsPage v-else-if="page === 'campaigns' && data" :campaign-id="currentRoute.params.id" :rows="data" :boot="boot"
-            :refresh-key="campaignRevision" @open="id => go(id ? { name: 'campaign', params: { id } } : { name: 'campaigns' })"
-            @refresh="load({ quiet: true })" />
-          <ProvidersPage v-else-if="page === 'providers' && data" :data="data" @toggle="item => simpleAction('set_provider_enabled', { name: item.name, enabled: Number(!item.enabled) }, item.enabled ? 'Provider paused' : 'Provider enabled')" />
-          <WorkflowPage v-else-if="page === 'workflow'" />
+          <WorkspaceErrorBoundary :key="page">
+            <PerformanceView v-if="page === 'performance'" :manager="boot.is_manager" :stages="boot.stages" :revision="performanceRevision" @notice="notify" />
+            <ManagerDashboard v-else-if="page === 'analytics'" :revision="analyticsRevision" @open-lead="id => go({ name: 'lead', params: { id } })" />
+            <div v-else-if="page === 'reference'" class="mx-auto grid max-w-screen-lg gap-5">
+              <header><h1 class="text-2xl font-semibold">Reference library</h1><p class="mt-1.5 text-ink-gray-6">Find programme details, shared guidance and your personal notes.</p></header>
+              <ReferencePanel :manager="boot.is_manager" :revision="referenceRevision" />
+            </div>
+            <CounsellorDashboard v-else-if="page === 'today' || page === 'task' || (page === 'followups' && !boot.is_manager)"
+              :tasks-only="page !== 'today'" :task-id="page === 'task' ? currentRoute.params.id : ''"
+              :recent-leads="recentLeads" :revision="productivityRevision" @open-lead="openLeadPanel" @open-performance="go('performance')" />
+            <LeadsPage v-else-if="page === 'leads'" :boot="boot" :revision="leadListRevision" :initial-filters="currentRoute.query" @new="newLead" @distribute="distribution = $event" @notice="notify" />
+            <div v-else-if="busy && !data && page !== 'workflow'" class="grid place-items-center py-24"><Spinner class="size-5" /></div>
+            <LeadDetail v-else-if="page === 'lead' && data" :key="leadId" :initial-panel="currentRoute.query.panel" :data="data" :boot="boot" :sending="sending" @action="leadAction" @send="sendMessage" @refresh="refreshCommunication" @templates="refreshTemplates" @update="updateLead" />
+            <div v-else-if="page === 'followups' && data" class="mx-auto grid max-w-screen-xl gap-5">
+              <header><h1 class="text-2xl font-semibold">Scheduled follow-ups</h1><p class="mt-1.5 text-ink-gray-6">Open follow-ups in due order. All times are in IST.</p></header>
+              <section class="rounded-8 border border-outline-gray-2">
+                <LeadTable v-if="rows.length" :rows="rows" :user="boot.user" />
+                <p v-else class="p-8 text-center text-ink-gray-6">No scheduled follow-ups.</p>
+                <div class="flex justify-end gap-2 border-t border-outline-gray-2 p-2">
+                  <Button variant="ghost" :disabled="offset === 0" @click="paginate(-1)">Previous</Button>
+                  <Button variant="ghost" :disabled="!data.has_more" @click="paginate(1)">Next</Button>
+                </div>
+              </section>
+            </div>
+            <CallHistory v-else-if="page === 'calls' && data" :items="data.items" :manager="boot.is_manager" @open="openCall" @inbound="inboundCall" />
+            <ConversationsPage v-else-if="page === 'conversations' && data" :data="data" />
+            <CampaignsPage v-else-if="page === 'campaigns' && data" :campaign-id="currentRoute.params.id" :rows="data" :boot="boot"
+              :refresh-key="campaignRevision" @open="id => go(id ? { name: 'campaign', params: { id } } : { name: 'campaigns' })"
+              @refresh="load({ quiet: true })" />
+            <ProvidersPage v-else-if="page === 'providers' && data" :data="data" @toggle="item => simpleAction('set_provider_enabled', { name: item.name, enabled: Number(!item.enabled) }, item.enabled ? 'Provider paused' : 'Provider enabled')" />
+            <WorkflowPage v-else-if="page === 'workflow'" />
+          </WorkspaceErrorBoundary>
         </main>
       </div>
     </div>

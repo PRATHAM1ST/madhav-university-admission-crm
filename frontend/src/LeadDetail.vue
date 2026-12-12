@@ -18,12 +18,14 @@ provide(workspaceContext, {
   detail: toRef(props, 'data'), boot: toRef(props, 'boot'), sending: toRef(props, 'sending'),
   action: (...args) => emit('action', ...args), update: values => emit('update', values),
   send: (...args) => emit('send', ...args),
+  refresh: () => emit('refresh', lead.value.name),
   refreshTemplates: () => emit('templates'),
   openPanel: goToSection,
 })
 const desktopQuery = matchMedia('(min-width: 1000px)')
 const desktop = ref(desktopQuery.matches)
 const mobilePanel = ref('whatsapp')
+const mobileChannels = Object.fromEntries(Object.entries(panelTitles).filter(([id]) => id !== 'reference'))
 const view = shallowRef(null)
 const active = ref('')
 const isMaximized = ref(false)
@@ -43,7 +45,7 @@ watch(() => props.initialPanel, panel => panel && goToSection(panel), { flush: '
 function onResize(event) {
   desktop.value = event.matches
   if (!event.matches) {
-    if (active.value) mobilePanel.value = active.value
+    if (Object.hasOwn(mobileChannels, active.value)) mobilePanel.value = active.value
     release()
   }
 }
@@ -155,7 +157,10 @@ function showPanel(id) {
 function goToSection(id) {
   if (Object.hasOwn(panelTitles, id)) {
     if (desktop.value) showPanel(id)
-    else mobilePanel.value = id
+    else if (id === 'reference') {
+      document.getElementById('lead-reference')?.focus()
+      return
+    } else mobilePanel.value = id
     document.getElementById('lead-communications')?.focus()
   } else {
     document.getElementById(`lead-${id}`)?.focus()
@@ -216,7 +221,7 @@ function maximize() {
         <DockviewVue v-if="desktop" class="lead-dock" :theme="themeLight" :disable-floating-groups="true" @ready="onReady" />
         <template v-else>
           <div class="dock-mobile-tabs" role="group" aria-label="Communication channels">
-            <button v-for="(title, id) in panelTitles" :key="id" :aria-pressed="mobilePanel === id" @click="mobilePanel = id">{{ title }}</button>
+            <button v-for="(title, id) in mobileChannels" :key="id" :aria-pressed="mobilePanel === id" @click="mobilePanel = id">{{ title }}</button>
           </div>
           <div class="dock-mobile-content"><LeadPanel :panel="mobilePanel" /></div>
         </template>
@@ -226,7 +231,7 @@ function maximize() {
         <div class="lead-section-heading"><h2 id="lead-activity-title">Activity</h2></div>
         <ActivityPanel />
       </section>
-      <section class="lead-section lead-reference" aria-labelledby="lead-reference-title">
+      <section id="lead-reference" class="lead-section lead-reference" tabindex="-1" aria-labelledby="lead-reference-title">
         <div class="lead-section-heading"><h2 id="lead-reference-title">Reference library</h2></div>
         <ReferencePanel :lead-id="lead.name" allow-interest @queued="emit('refresh', lead.name)" @interest="emit('refresh', lead.name)" @note-saved="emit('refresh', lead.name)" />
       </section>
