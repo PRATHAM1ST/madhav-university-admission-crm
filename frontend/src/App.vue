@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   Alert, Avatar, Badge, Button, Dialog, FrappeUIProvider, Icon, Select,
   Sidebar, SidebarItem, SidebarLabel, Spinner, TabButtons, TextInput,
@@ -12,15 +13,15 @@ import DistributionDialog from './DistributionDialog.vue'
 import PerformanceView from './PerformanceView.vue'
 import ReferencePanel from './ReferencePanel.vue'
 import WorkspaceDialog from './WorkspaceDialog.vue'
-import { call, date, tone } from './api'
+import ConversationsPage from './ConversationsPage.vue'
+import ProvidersPage from './ProvidersPage.vue'
+import WorkflowPage from './WorkflowPage.vue'
+import { call, tone } from './api'
 
-const navigation = [
-  ['leads', 'Leads', 'users'], ['conversations', 'Conversations', 'messages-square'],
-  ['calls', 'Calls & recordings', 'phone'], ['followups', 'Follow-ups', 'calendar-clock'],
-  ['reference', 'Reference library', 'book-open'],
-  ['performance', 'Performance', 'lucide-chart-no-axes-combined'], ['campaigns', 'Campaigns', 'send', true], ['workflow', 'Workflow', 'workflow'],
-  ['providers', 'Providers & costs', 'settings-2', true],
-]
+import { navigation } from './router'
+
+const router = useRouter()
+const currentRoute = useRoute()
 const boot = ref(null)
 const page = ref('leads')
 const leadId = ref('')
@@ -44,11 +45,12 @@ const performanceRevision = ref(0)
 const referenceRevision = ref(0)
 const referenceLead = ref('')
 const availableNav = computed(() => navigation
+  .filter(([id]) => !['today', 'analytics'].includes(id))
   .filter(item => !item[3] || boot.value?.is_manager)
   .map(item => item[0] === 'performance' ? [item[0], boot.value?.is_manager ? 'Team performance' : 'My performance', item[2]] : item))
 const pageTitle = computed(() => page.value === 'lead' ? data.value?.lead?.lead_name || 'Enquiry' : availableNav.value.find(x => x[0] === page.value)?.[1] || 'Leads')
 const rows = computed(() => data.value?.items || [])
-let request = 0
+let pageRequest
 let searchTimer
 let feedbackTimer
 let pollTimer
@@ -64,8 +66,8 @@ function notify(message, theme = 'green') {
 
 function go(destination) {
   menu.value = false
-  if (location.hash === `#/${destination}`) return
-  location.hash = `/${destination}`
+  const [name, id] = destination.split('/')
+  return router.push({ name, ...(id ? { params: { id } } : {}) })
 }
 
 function focusWorkspace() {
@@ -73,7 +75,13 @@ function focusWorkspace() {
 }
 
 function route() {
-  const [requestedPage, id] = location.hash.replace(/^#\/?/, '').split('/')
+  if (!boot.value) return
+  if (currentRoute.meta.manager && !boot.value.is_manager) {
+    router.replace({ name: 'leads' })
+    return
+  }
+  const requestedPage = currentRoute.name === 'campaign' ? 'campaigns' : currentRoute.name
+  const id = currentRoute.params.id
   page.value = requestedPage === 'lead' && id ? 'lead' : availableNav.value.some(x => x[0] === requestedPage) ? requestedPage : 'leads'
   leadId.value = page.value === 'lead' ? id : ''
   offset.value = 0
@@ -86,33 +94,35 @@ function route() {
 }
 
 async function load({ quiet = false } = {}) {
-  const current = ++request
-  if (!quiet) busy.value = true
+  pageRequest?.abort()
+  const request = new AbortController()
+  pageRequest = request
+  const read = (method, args) => call(method, args, false, { signal: request.signal })
+  if (!quiet || !data.value) busy.value = true
   error.value = ''
   try {
-    if (!boot.value) boot.value = await call('bootstrap')
     let result
     if (page.value === 'leads') {
       const [list, stats] = await Promise.all([
-        call('list_leads', { search: search.value, stage: stage.value, priority: filter.value === 'priority' ? 'High' : '', followups: Number(filter.value === 'followups'), assignment: filter.value === 'intake' ? 'intake' : '', offset: offset.value }),
-        call('overview'),
+        read('list_leads', { search: search.value, stage: stage.value, priority: filter.value === 'priority' ? 'High' : '', followups: Number(filter.value === 'followups'), assignment: filter.value === 'intake' ? 'intake' : '', offset: offset.value }),
+        read('overview'),
       ])
       result = { ...list, stats }
     } else if (page.value === 'lead') {
       const [detail, calls] = await Promise.all([
-        call('lead_detail', { name: leadId.value }),
-        call('calls.history', { lead: leadId.value }),
+        read('lead_detail', { name: leadId.value }),
+        read('calls.history', { lead: leadId.value }),
       ])
       result = { ...detail, calls }
     }
-    else if (page.value === 'conversations') result = await call('communication_log', { channel: 'Messages' })
-    else if (page.value === 'calls') result = await call('calls.history')
-    else if (page.value === 'followups') result = await call('list_leads', { followups: 1, offset: offset.value })
+    else if (page.value === 'conversations') result = await read('communication_log', { channel: 'Messages' })
+    else if (page.value === 'calls') result = await read('calls.history')
+    else if (page.value === 'followups') result = await read('list_leads', { followups: 1, offset: offset.value })
     else if (page.value === 'performance') performanceRevision.value++
     else if (page.value === 'reference') referenceRevision.value++
-    else if (page.value === 'campaigns') result = await call('campaigns.list_campaigns')
-    else if (page.value === 'providers') result = await call('provider_health')
-    if (current === request) {
+    else if (page.value === 'campaigns') result = await read('campaigns.list_campaigns')
+    else if (page.value === 'providers') result = await read('provider_health')
+    if (pageRequest === request) {
       data.value = result
       if (page.value === 'leads' && selected.value.length) {
         const visible = new Set(result.items.map(row => row.name))
@@ -120,9 +130,12 @@ async function load({ quiet = false } = {}) {
       }
     }
   } catch (err) {
-    if (current === request) error.value = err.message
+    if (pageRequest === request && !request.signal.aborted) {
+      error.value = err.message
+      if (page.value === 'lead') data.value = null
+    }
   } finally {
-    if (current === request) busy.value = false
+    if (pageRequest === request) busy.value = false
   }
 }
 
@@ -134,6 +147,8 @@ watch(search, () => {
 })
 watch([stage, filter], () => { selected.value = []; offset.value = 0; load({ quiet: true }) })
 
+watch(() => currentRoute.fullPath, route)
+
 onMounted(async () => {
   busy.value = true
   try {
@@ -143,10 +158,9 @@ onMounted(async () => {
     callTimer = setInterval(pollActiveCall, 4500)
   }
   catch (err) { error.value = err.message; busy.value = false }
-  window.addEventListener('hashchange', route)
 })
 onUnmounted(() => {
-  window.removeEventListener('hashchange', route)
+  pageRequest?.abort()
   for (const timer of [searchTimer, feedbackTimer, pollTimer]) clearTimeout(timer)
   clearInterval(callTimer)
 })
@@ -356,14 +370,6 @@ async function signOut() {
   location.href = '/login?redirect-to=/admissions'
 }
 
-const workflow = [
-  ['users', 'Capture the enquiry', 'Create a native CRM Lead with an applicant, programme and admission cycle.'],
-  ['users-round', 'Distribute the intake', 'Managers can select leads and review their assignments before handing them to counsellors.'],
-  ['shield-check', 'Record consent', 'Check each channel before contacting an applicant. An opt-out blocks queued outreach.'],
-  ['messages-square', 'Have the conversation', 'Use approved templates, reply during an open WhatsApp window or start a call simulation.'],
-  ['calendar-clock', 'Plan the follow-up', 'Save a call outcome and notes, then schedule a callback if needed.'],
-  ['circle-alert', 'Review uncertain outcomes', 'A simulated timeout stays open for reconciliation. A receipt updates the original request.'],
-]
 </script>
 
 <template>
@@ -381,7 +387,7 @@ const workflow = [
           </button>
           <nav class="flex-1 overflow-auto px-2" aria-label="Admissions pages">
             <SidebarLabel>Workspace</SidebarLabel>
-            <SidebarItem v-for="[id, label, icon] in availableNav" :key="id" :label="label" :icon="id === 'performance' ? icon : `lucide-${icon}`" :active="page === id || (id === 'leads' && page === 'lead')" @click="go(id)" />
+            <SidebarItem v-for="[id, label, icon] in availableNav" :key="id" :label="label" :icon="`lucide-${icon}`" :active="page === id || (id === 'leads' && page === 'lead')" @click="go(id)" />
             <SidebarLabel class="mt-3">Frappe</SidebarLabel>
             <SidebarItem label="Open CRM" icon="lucide-external-link" href="/crm" />
           </nav>
@@ -432,26 +438,18 @@ const workflow = [
             </section>
           </div>
           <CallHistory v-else-if="page === 'calls' && data" :items="data.items" :manager="boot.is_manager" @open="openCall" @inbound="inboundCall" />
-          <div v-else-if="page === 'conversations' && data" class="mx-auto flex max-w-screen-xl flex-col gap-5">
-            <header><h1 class="text-2xl font-semibold">Conversations</h1><p class="mt-1.5 text-ink-gray-6">Recent simulated WhatsApp and SMS requests.</p></header>
-            <div class="workspace-table rounded-8 border border-outline-gray-2"><table v-if="data.length"><thead><tr><th>Applicant</th><th>Channel</th><th>Status</th><th>Time (IST)</th></tr></thead><tbody><tr v-for="item in data" :key="item.name"><td><a class="font-medium hover:underline" :href="`#/lead/${item.lead}`">{{ item.lead_name }}</a></td><td>{{ item.channel }}<div class="mt-1 max-w-72 truncate text-sm text-ink-gray-6">{{ item.content }}</div></td><td><Badge :label="item.state" :theme="tone(item.state)" /></td><td>{{ date(item.creation, true) }}</td></tr></tbody></table><div v-else class="px-4 py-12 text-center text-ink-gray-6">Open a lead to start a simulation.</div></div>
-          </div>
+          <ConversationsPage v-else-if="page === 'conversations' && data" :data="data" />
           <div v-else-if="page === 'campaigns' && data" class="mx-auto flex max-w-screen-xl flex-col gap-5">
             <header class="flex flex-wrap justify-between gap-3"><div><h1 class="text-2xl font-semibold">Campaigns</h1><p class="mt-1.5 text-ink-gray-6">Preview eligible recipients and approve a simulated send.</p></div><Button variant="solid" icon-left="lucide-plus" @click="newCampaign">New campaign</Button></header>
             <div v-if="data.length" class="grid gap-4 lg:grid-cols-2"><section v-for="row in data" :key="row.name" class="flex flex-col gap-4 rounded-8 border border-outline-gray-2 p-4"><div class="flex items-start justify-between gap-2"><div><h2 class="text-lg font-semibold">{{ row.title }}</h2><p class="mt-1 text-sm text-ink-gray-6">{{ boot.templates.find(t => t.name === row.template)?.title || 'Message template' }}</p></div><Badge :label="row.state" :theme="tone(row.state)" /></div><div class="text-ink-gray-6">{{ row.eligible_count }} eligible · {{ row.excluded_count }} excluded</div><div class="flex flex-wrap gap-2"><Button v-if="['Draft', 'Preview'].includes(row.state)" variant="outline" @click="previewCampaign(row)">Preview audience</Button><Button v-if="row.state === 'Approved'" variant="solid" @click="simpleAction('campaigns.dispatch_campaign', { name: row.name }, 'Campaign queued')">Queue simulation</Button><Button v-if="['Approved', 'Queued'].includes(row.state)" variant="outline" theme="red" @click="simpleAction('campaigns.stop_campaign', { name: row.name }, 'Campaign stopped')">Stop campaign</Button></div></section></div>
             <p v-else class="rounded-8 border border-outline-gray-2 p-8 text-center text-ink-gray-6">Create a draft to preview your first campaign.</p>
           </div>
-          <div v-else-if="page === 'providers' && data" class="mx-auto flex max-w-screen-xl flex-col gap-5">
-            <header><h1 class="text-2xl font-semibold">Providers & costs</h1><p class="mt-1.5 text-ink-gray-6">Dummy provider status and queue health. Live billing is unavailable.</p></header>
-            <div class="grid gap-4 md:grid-cols-3"><section v-for="item in data" :key="item.name" class="rounded-8 border border-outline-gray-2 p-4"><div class="flex items-center justify-between gap-2"><h2 class="text-lg font-semibold">{{ item.channel }}</h2><Badge :label="item.enabled ? 'Enabled' : 'Paused'" :theme="item.enabled ? 'green' : 'amber'" /></div><div class="my-4 grid grid-cols-3 gap-2 border-y border-outline-gray-2 py-4"><div v-for="[label, count] in [['Queued', item.queued], ['Uncertain', item.unknown], ['Failed', item.failed]]" :key="label"><div class="text-xl font-semibold">{{ count }}</div><div class="text-sm text-ink-gray-6">{{ label }}</div></div></div><p class="mb-3 text-sm text-ink-gray-6">Oldest queued: {{ date(item.oldest_queued, true) }}</p><Button variant="outline" @click="simpleAction('set_provider_enabled', { name: item.name, enabled: Number(!item.enabled) }, item.enabled ? 'Provider paused' : 'Provider enabled')">{{ item.enabled ? 'Pause' : 'Enable' }}</Button></section></div>
-          </div>
-          <div v-else-if="page === 'workflow'" class="mx-auto flex max-w-screen-lg flex-col gap-5">
-            <h1 class="text-2xl font-semibold">Admissions workflow</h1><section class="divide-y divide-outline-gray-2 overflow-hidden rounded-8 border border-outline-gray-2"><div v-for="[icon, label, description] in workflow" :key="label" class="flex gap-3 p-4"><div class="grid size-8 shrink-0 place-items-center rounded-8 bg-surface-gray-2"><Icon :name="`lucide-${icon}`" class="size-4" /></div><div><h2 class="font-semibold">{{ label }}</h2><p class="mt-1.5 text-ink-gray-6">{{ description }}</p></div></div></section>
-          </div>
+          <ProvidersPage v-else-if="page === 'providers' && data" :data="data" @toggle="item => simpleAction('set_provider_enabled', { name: item.name, enabled: Number(!item.enabled) }, item.enabled ? 'Provider paused' : 'Provider enabled')" />
+          <WorkflowPage v-else-if="page === 'workflow'" />
         </main>
       </div>
     </div>
-    <Dialog v-model:open="menu" title="Workspace"><div class="flex flex-col gap-1"><SidebarItem v-for="[id, label, icon] in availableNav" :key="id" :label="label" :icon="id === 'performance' ? icon : `lucide-${icon}`" :active="page === id" @click="go(id)" /><SidebarItem label="Open Frappe CRM" icon="lucide-external-link" href="/crm" /><SidebarItem label="Sign out" icon="lucide-log-out" @click="signOut" /></div></Dialog>
+    <Dialog v-model:open="menu" title="Workspace"><div class="flex flex-col gap-1"><SidebarItem v-for="[id, label, icon] in availableNav" :key="id" :label="label" :icon="`lucide-${icon}`" :active="page === id" @click="go(id)" /><SidebarItem label="Open Frappe CRM" icon="lucide-external-link" href="/crm" /><SidebarItem label="Sign out" icon="lucide-log-out" @click="signOut" /></div></Dialog>
     <WorkspaceDialog :dialog="modal" @close="modal = null" @saved="modal = null" />
     <DistributionDialog v-if="distribution" :leads="distribution" @close="distribution = null" @distributed="distributed" />
     <CallConsole v-if="consoleCall" :key="consoleCall.initial?.id || consoleCall.lead?.name" v-bind="consoleCall" @close="consoleCall = null" @changed="callChanged" @shared="refreshCommunication" />
