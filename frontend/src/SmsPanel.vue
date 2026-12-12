@@ -58,9 +58,9 @@ const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: '
       <h2 class="text-lg font-semibold">New SMS</h2>
       <ChannelConsent channel="SMS" :endpoint="endpoint" />
       <label class="grid gap-1 text-sm">Approved SMS template<Select v-model="draft.template" :options="[{ label: 'Choose a template', value: '' }, ...templates.map(row => ({ label: row.title, value: row.name }))]" /></label>
-      <p v-if="problem" role="alert" class="text-sm text-red-800">{{ problem }}</p>
+      <p v-if="problem" role="alert" class="text-sm text-ink-red-7">{{ problem }}</p>
       <template v-if="preview">
-        <div class="rounded-8 border border-outline-gray-2 bg-white p-3">
+        <div class="rounded-8 border border-outline-gray-2 bg-surface-base p-3">
           <p class="mb-1 text-xs font-medium text-ink-gray-6">Message preview</p>
           <p class="whitespace-pre-wrap break-words">{{ preview.body }}</p>
           <div class="mt-2 flex flex-wrap gap-2"><Badge :label="preview.encoding === 'UTF-16' ? 'Unicode (UTF-16)' : preview.encoding" /><Badge :label="`${preview.characters} characters · ${preview.units} units`" /><Badge :label="`${preview.segments} segments · ${currency.format(preview.cost_paise / 100)} simulated`" theme="blue" /></div>

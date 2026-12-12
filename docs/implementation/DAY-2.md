@@ -66,6 +66,7 @@ An empty or unknown denominator displays an unavailable rate. The manager dashbo
 - The production build passed. Vite still reports a chunk larger than 500 kB. Splitting the lead, analytics and campaign pages reduced the main JavaScript entry from 899 kB at the Day 1 baseline to about 716 kB.
 - Playwright verified the counsellor's scoped table, search, private saved views, pipeline drag-and-drop, lead and task URLs, task completion, personal queue, performance and reference access. It checked the manager's analytics drill-down, campaign deep links, distribution preview and confirmation, and the previous owner's open lead tab losing access. A second manager approved a fictional campaign and its delivery report reached Delivered.
 - The browser received an incoming WhatsApp update over an authenticated Socket.IO connection, opened its notification, retained a WhatsApp draft through navigation, restored an active call after reload and ended it with synthetic recording available. The mobile layout kept the three communication tabs within a 390 px viewport.
+- The theme follow-up standardized visible controls, calendars, menus, progress and Lucide icons on Frappe UI. Tables, charts and Dockview use the same Frappe surface, ink and outline tokens. The production build, both browser roles and all 78 referenced icon styles were verified after the change.
 
 ## Remaining scope and Day 3
 

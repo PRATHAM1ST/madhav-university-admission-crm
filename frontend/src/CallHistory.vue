@@ -33,16 +33,18 @@ const rows = computed(() => props.items.filter(row => {
       <Button v-if="manager" variant="outline" icon-left="lucide-phone-incoming" @click="emit('inbound')">Simulate inbound call</Button>
     </header>
     <section class="grid grid-cols-1 gap-2 sm:grid-cols-3" aria-label="Recent call counts">
-      <button v-for="metric in metrics" :key="metric.value" type="button" class="call-metric" :aria-pressed="filter === metric.value" @click="filter = filter === metric.value ? 'all' : metric.value">
+      <Button variant="ghost" v-for="metric in metrics" :key="metric.value" type="button" class="workspace-content-button call-metric" :aria-pressed="filter === metric.value" @click="filter = filter === metric.value ? 'all' : metric.value">
         <span class="grid size-9 shrink-0 place-items-center rounded-8 bg-surface-gray-2"><Icon :name="metric.icon" class="size-4" /></span>
         <span><span class="block text-xl font-semibold tabular-nums">{{ metric.count }}</span><span class="block text-sm text-ink-gray-6">{{ metric.label }}</span></span>
-      </button>
+      </Button>
     </section>
     <section class="overflow-hidden rounded-8 border border-outline-gray-2">
       <div class="flex flex-wrap items-center justify-between gap-3 border-b border-outline-gray-2 p-3">
         <h2 class="font-semibold">Recent activity <span class="ml-1 font-normal text-ink-gray-6">({{ rows.length }})</span></h2>
         <div class="flex flex-wrap items-center gap-2">
-          <TextInput v-model="search" type="search" icon-left="lucide-search" aria-label="Search calls" placeholder="Applicant, counsellor or outcome" />
+          <TextInput v-model="search" type="search" aria-label="Search calls" placeholder="Applicant, counsellor or outcome">
+            <template #prefix><Icon name="lucide-search" class="size-4 text-ink-gray-5" /></template>
+          </TextInput>
           <Select v-model="filter" aria-label="Filter calls" :options="filters.map(({ value, label }) => ({ value, label }))" />
         </div>
       </div>

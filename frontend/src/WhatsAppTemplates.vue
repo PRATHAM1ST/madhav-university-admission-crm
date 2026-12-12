@@ -34,7 +34,7 @@ async function review(decision) {
 
 <template>
     <div class="grid gap-3">
-      <a class="text-sm text-teal-800 underline" href="/app/uc-template">Create and edit templates in Frappe</a>
+      <a class="text-sm text-ink-blue-link underline" href="/app/uc-template">Create and edit templates in Frappe</a>
       <Select v-model="current" aria-label="Template to review" :options="[{ label: 'Choose a revision', value: '' }, ...rows.map(row => ({ label: row.title, value: row.name }))]" />
       <div v-if="record" class="grid gap-1 rounded-8 bg-surface-gray-1 p-2">
         <div class="flex flex-wrap items-center justify-between gap-1"><span class="text-xs">{{ record.template_revision_key }} · {{ record.language }} · {{ record.category || 'UTILITY' }}</span><Badge :label="record.provider_status || record.approval_status" :theme="tone(record.approval_status)" /></div>
@@ -44,7 +44,7 @@ async function review(decision) {
         <p v-if="record.quick_reply_buttons" class="text-xs">Quick replies · {{ record.quick_reply_buttons.split('\n').join(' · ') }}</p>
       </div>
       <div v-if="record" class="flex flex-wrap gap-2">
-        <a class="self-center text-sm text-teal-800 underline" :href="`/app/uc-template/${record.name}`">Edit revision</a>
+        <a class="self-center text-sm text-ink-blue-link underline" :href="`/app/uc-template/${record.name}`">Edit revision</a>
         <template v-if="record.provider_status === 'PENDING'">
           <Button type="button" :disabled="busy" variant="outline" @click="review('Approved')">Sync approval</Button>
           <Button type="button" :disabled="busy" variant="outline" @click="review('Rejected')">Sync rejection</Button>

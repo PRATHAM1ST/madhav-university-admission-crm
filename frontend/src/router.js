@@ -1,17 +1,17 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 
 export const navigation = [
-  ['today', 'Today', 'list-todo'],
-  ['leads', 'Leads', 'users'],
-  ['conversations', 'Conversations', 'messages-square'],
-  ['calls', 'Calls & recordings', 'phone'],
-  ['followups', 'Follow-ups', 'calendar-clock'],
-  ['reference', 'Reference library', 'book-open'],
-  ['performance', 'Performance', 'chart-no-axes-combined'],
-  ['analytics', 'Management dashboard', 'chart-pie', true],
-  ['campaigns', 'Campaigns', 'send', true],
-  ['workflow', 'Workflow', 'workflow'],
-  ['providers', 'Providers & costs', 'settings-2', true],
+  ['today', 'Today', 'lucide-list-todo'],
+  ['leads', 'Leads', 'lucide-users'],
+  ['conversations', 'Conversations', 'lucide-messages-square'],
+  ['calls', 'Calls & recordings', 'lucide-phone'],
+  ['followups', 'Follow-ups', 'lucide-calendar-clock'],
+  ['reference', 'Reference library', 'lucide-book-open'],
+  ['performance', 'Performance', 'lucide-chart-no-axes-combined'],
+  ['analytics', 'Management dashboard', 'lucide-chart-pie', true],
+  ['campaigns', 'Campaigns', 'lucide-send', true],
+  ['workflow', 'Workflow', 'lucide-workflow'],
+  ['providers', 'Providers & costs', 'lucide-settings-2', true],
 ]
 
 // The workspace shell stays mounted to retain the call console and session drafts.

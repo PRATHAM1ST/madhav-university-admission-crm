@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { Alert, Button, Dialog, Icon, Select, Spinner } from 'frappe-ui'
+import { Alert, Button, Dialog, Icon, Radio, RadioGroup, Select, Spinner } from 'frappe-ui'
 import { call } from './api'
 
 const props = defineProps({ leads: { type: Array, required: true } })
@@ -60,22 +60,20 @@ async function advance() {
       <p v-else-if="!team.length" class="rounded-8 bg-surface-gray-2 p-4 text-ink-gray-6">There are no active admissions counsellors.</p>
       <fieldset v-else-if="!review" class="flex flex-col gap-2" :disabled="busy">
         <legend class="mb-2 font-medium">Distribution method</legend>
-        <label v-for="method in methods" :key="method.id" class="choice-row" :class="{ 'choice-selected': strategy === method.id }">
-          <input v-model="strategy" name="distribution-method" type="radio" :value="method.id" />
-          <Icon :name="method.icon" class="mt-0.5 size-4 shrink-0" />
-          <span><span class="block font-medium">{{ method.title }}</span><span class="mt-1 block text-sm text-ink-gray-6">{{ method.copy }}</span></span>
-        </label>
-        <label v-if="strategy === 'selective'" class="mt-2 grid gap-2 font-medium">
-          Counsellor
-          <Select v-model="counsellor" :options="[{ value: '', label: 'Choose a counsellor' }, ...team.map(person => ({
+        <RadioGroup v-model="strategy" name="distribution-method" aria-label="Distribution method" :disabled="busy" class="grid gap-1">
+          <Radio v-for="method in methods" :key="method.id" :value="method.id" :label="method.title" :description="method.copy" padded>
+            <template #label><span class="inline-flex items-center gap-2"><Icon :name="method.icon" class="size-4" />{{ method.title }}</span></template>
+          </Radio>
+        </RadioGroup>
+        <div v-if="strategy === 'selective'" class="mt-2">
+          <Select label="Counsellor" v-model="counsellor" :options="[{ value: '', label: 'Choose a counsellor' }, ...team.map(person => ({
             value: person.name, label: `${person.full_name} · ${person.workload} active${person.available ? '' : ' · Unavailable'}`,
           }))]" />
-        </label>
-        <label v-if="strategy === 'designation'" class="mt-2 grid gap-2 font-medium">
-          Designation
-          <Select v-model="designation" :options="[{ value: '', label: 'Choose a designation' }, ...designations]" />
+        </div>
+        <div v-if="strategy === 'designation'" class="mt-2 grid gap-2">
+          <Select label="Designation" v-model="designation" :options="[{ value: '', label: 'Choose a designation' }, ...designations]" />
           <span v-if="!designations.length" class="text-sm font-normal text-ink-gray-6">Add an admissions designation on counsellor User records in Frappe Desk.</span>
-        </label>
+        </div>
       </fieldset>
       <section v-else-if="review" aria-label="Assignment preview" class="grid max-h-[58vh] gap-4 overflow-auto pr-1">
         <div class="flex flex-wrap items-center gap-2 text-sm">
@@ -83,8 +81,8 @@ async function advance() {
           <span class="rounded-8 border border-outline-gray-2 px-2 py-1"><strong>{{ review.items.length - moves.length }}</strong> keep current owner</span>
           <span class="rounded-8 border border-outline-gray-2 px-2 py-1"><strong>{{ review.excluded.length }}</strong> excluded</span>
         </div>
-        <div v-if="review.counsellors.length" class="overflow-x-auto rounded-8 border border-outline-gray-2">
-          <table class="w-full text-left text-sm">
+        <div v-if="review.counsellors.length" class="workspace-table rounded-8 border border-outline-gray-2">
+          <table>
             <caption class="px-3 pb-2 pt-3 text-left text-base font-semibold">Eligible counsellors</caption>
             <thead class="bg-surface-gray-2 text-ink-gray-6">
               <tr>

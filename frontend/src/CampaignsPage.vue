@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Alert, Badge, Button, Spinner } from 'frappe-ui'
+import { Alert, Badge, Button, DatePicker, DateTimePicker, Icon, Progress, Select, Spinner, TextInput, Textarea } from 'frappe-ui'
 import { call, date, tone } from './api'
 
 const props = defineProps({ campaignId: String, boot: Object, rows: Array, refreshKey: [Number, String] })
@@ -104,7 +104,7 @@ async function edit() {
   const legacyLeads = detail.value?.audience_leads || []
   draft.value = {
     title: row?.title || '', purpose: row?.purpose || '', channel: row?.channel || 'WhatsApp',
-    template: row?.template || '', scheduled_at: row?.scheduled_at?.replace(' ', 'T').slice(0, 16) || '',
+    template: row?.template || '', scheduled_at: row?.scheduled_at?.replace('T', ' ').slice(0, 19) || '',
     filters: { ...Object.fromEntries(audienceFields.map(([key]) => [key, ''])), consent_eligibility: '',
       ...(detail.value?.audience_filters || {}) },
     fixedLeads: detail.value?.audience_filters == null && legacyLeads.length ? legacyLeads : [],
@@ -186,7 +186,7 @@ function review(method, message) {
     </header>
 
     <Alert v-if="error" :title="error" theme="red" />
-    <p v-if="notice" role="status" class="rounded-8 bg-surface-green-2 px-3 py-2 text-sm text-ink-green-3">{{ notice }}</p>
+    <p v-if="notice" role="status" class="rounded-8 bg-surface-green-2 px-3 py-2 text-sm text-ink-green-8">{{ notice }}</p>
 
     <form v-if="draft" class="grid gap-5" @submit.prevent="save">
       <header>
@@ -195,25 +195,13 @@ function review(method, message) {
       </header>
       <fieldset class="grid gap-4 rounded-8 border border-outline-gray-2 p-4 sm:grid-cols-2" :disabled="busy">
         <legend class="px-1 font-semibold">Message</legend>
-        <label class="campaign-field sm:col-span-2">Campaign name
-          <input v-model.trim="draft.title" required maxlength="140" placeholder="Campus visit reminders" />
-        </label>
-        <label class="campaign-field sm:col-span-2">Purpose
-          <textarea v-model.trim="draft.purpose" required maxlength="500" rows="2" placeholder="Invite the spring intake to a campus visit" />
-        </label>
-        <label class="campaign-field">Channel
-          <select v-model="draft.channel" @change="draft.template = ''"><option v-for="channel in channels" :key="channel">{{ channel }}</option></select>
-        </label>
-        <label class="campaign-field">Approved template
-          <select v-model="draft.template" required>
-            <option value="">Select a template</option>
-            <option v-for="template in templateOptions" :key="template.name" :value="template.name">{{ template.title }}</option>
-          </select>
-        </label>
+        <TextInput v-model.trim="draft.title" class="sm:col-span-2" label="Campaign name" required maxlength="140" placeholder="Campus visit reminders" />
+        <Textarea v-model.trim="draft.purpose" class="sm:col-span-2" label="Purpose" required maxlength="500" :rows="2" placeholder="Invite the spring intake to a campus visit" />
+        <Select v-model="draft.channel" label="Channel" :options="channels" @update:model-value="draft.template = ''" />
+        <Select v-model="draft.template" label="Approved template" placeholder="Select a template" required
+          :options="templateOptions.map(template => ({ value: template.name, label: template.title }))" />
         <p v-if="draftTemplate" class="whitespace-pre-wrap rounded-8 bg-surface-gray-2 p-3 text-sm text-ink-gray-7 sm:col-span-2">{{ draftTemplate.body }}</p>
-        <label class="campaign-field">Scheduled send time <span class="font-normal text-ink-gray-6">Optional · {{ boot?.site_timezone || 'site timezone' }}</span>
-          <input v-model="draft.scheduled_at" type="datetime-local" />
-        </label>
+        <DateTimePicker v-model="draft.scheduled_at" label="Scheduled send time" :description="'Optional · ' + (boot?.site_timezone || 'site timezone')" />
       </fieldset>
       <fieldset class="grid gap-4 rounded-8 border border-outline-gray-2 p-4 sm:grid-cols-2 xl:grid-cols-3" :disabled="busy">
         <legend class="px-1 font-semibold">Audience</legend>
@@ -222,37 +210,30 @@ function review(method, message) {
           <div><Button variant="outline" @click="draft.fixedLeads = []">Use audience filters</Button></div>
         </template>
         <template v-else>
-          <label v-for="[key, label] in audienceFields" :key="key" class="campaign-field">{{ label }}
-            <select v-model="draft.filters[key]">
-              <option value="">Any</option>
-              <option v-for="item in selections(key)" :key="item.name" :value="item.name">{{ item.label }}</option>
-            </select>
-          </label>
-          <label class="campaign-field">Last contact from<input v-model="draft.filters.last_contact_from" type="date" /></label>
-          <label class="campaign-field">Last contact through<input v-model="draft.filters.last_contact_through" type="date" /></label>
-          <label class="campaign-field">Consent eligibility
-            <select v-model="draft.filters.consent_eligibility">
-              <option value="">All, with exclusion reasons</option>
-              <option value="eligible">Eligible only</option>
-              <option value="ineligible">Ineligible only</option>
-            </select>
-          </label>
+          <Select v-for="[key, label] in audienceFields" :key="key" v-model="draft.filters[key]" :label="label"
+            :options="[{ value: '', label: 'Any' }, ...selections(key).map(item => ({ value: item.name, label: item.label }))]" />
+          <DatePicker v-model="draft.filters.last_contact_from" label="Last contact from" />
+          <DatePicker v-model="draft.filters.last_contact_through" label="Last contact through" />
+          <Select v-model="draft.filters.consent_eligibility" label="Consent eligibility"
+            :options="[{ value: '', label: 'All, with exclusion reasons' }, { value: 'eligible', label: 'Eligible only' }, { value: 'ineligible', label: 'Ineligible only' }]" />
         </template>
       </fieldset>
       <div class="flex flex-wrap justify-end gap-2">
         <Button variant="outline" :disabled="busy" @click="draft = null">Back</Button>
-        <Button type="submit" variant="solid" :loading="busy">Save draft</Button>
+        <Button type="submit" variant="solid" :loading="busy" :disabled="!draft.template">Save draft</Button>
       </div>
     </form>
 
     <template v-else-if="!campaignId">
-      <label v-if="rows?.length" class="campaign-field max-w-sm">Find a campaign<input v-model.trim="rowsFilter" type="search" placeholder="Search by name, channel or state" /></label>
-      <div v-if="visibleCampaigns.length" class="overflow-auto rounded-8 border border-outline-gray-2">
-        <table class="campaign-table">
+      <TextInput v-if="rows?.length" v-model.trim="rowsFilter" label="Find a campaign" class="max-w-sm" type="search" placeholder="Search by name, channel or state">
+        <template #prefix><Icon name="lucide-search" class="size-4 text-ink-gray-5" /></template>
+      </TextInput>
+      <div v-if="visibleCampaigns.length" class="workspace-table rounded-8 border border-outline-gray-2">
+        <table>
           <thead><tr><th>Campaign</th><th>State</th><th>Channel</th><th>Eligible</th><th>Excluded</th><th>Scheduled</th></tr></thead>
           <tbody>
             <tr v-for="row in visibleCampaigns" :key="row.name">
-              <td><a class="font-medium text-teal-800 hover:underline" :href="'#/campaign/' + encodeURIComponent(row.name)">{{ row.title }}</a><p v-if="row.purpose" class="mt-1 max-w-80 truncate text-ink-gray-6">{{ row.purpose }}</p></td>
+              <td><a class="font-medium text-ink-blue-link hover:underline" :href="'#/campaign/' + encodeURIComponent(row.name)">{{ row.title }}</a><p v-if="row.purpose" class="mt-1 max-w-80 truncate text-ink-gray-6">{{ row.purpose }}</p></td>
               <td><Badge :label="status(row)" :theme="tone(row.state)" /></td><td>{{ row.channel }}</td>
               <td>{{ row.eligible_count }}</td><td>{{ row.excluded_count }}</td><td class="whitespace-nowrap">{{ date(row.scheduled_at, true) }}</td>
             </tr>
@@ -292,7 +273,7 @@ function review(method, message) {
         </header>
 
         <form v-if="pendingAction === 'reject'" class="grid gap-3 rounded-8 border border-outline-gray-2 p-4" @submit.prevent="review('reject_campaign', 'Campaign returned to the author.')">
-          <label class="campaign-field">Reason for rejection<textarea v-model.trim="rejectionReason" required maxlength="500" rows="2" /></label>
+          <Textarea v-model.trim="rejectionReason" label="Reason for rejection" required maxlength="500" :rows="2" />
           <div class="flex gap-2"><Button type="submit" theme="red" variant="solid" :loading="busy">Reject campaign</Button><Button :disabled="busy" @click="pendingAction = ''">Back</Button></div>
         </form>
         <div v-else-if="pendingAction === 'stop'" class="grid gap-3 rounded-8 border border-outline-gray-2 p-4">
@@ -321,7 +302,7 @@ function review(method, message) {
               <p v-if="detail.template.header_text" class="font-medium">{{ detail.template.header_text }}</p>
               <p class="whitespace-pre-wrap text-sm">{{ previewExample }}</p>
               <p v-if="detail.template.footer_text" class="text-sm text-ink-gray-6">{{ detail.template.footer_text }}</p>
-              <p v-if="detail.template.quick_reply_buttons" class="whitespace-pre-wrap border-t border-outline-gray-2 pt-2 text-sm text-teal-800">{{ detail.template.quick_reply_buttons }}</p>
+              <p v-if="detail.template.quick_reply_buttons" class="whitespace-pre-wrap border-t border-outline-gray-2 pt-2 text-sm text-ink-blue-link">{{ detail.template.quick_reply_buttons }}</p>
             </div>
           </div>
         </section>
@@ -331,7 +312,7 @@ function review(method, message) {
             <h2 class="text-lg font-semibold">{{ campaign.channel }} delivery report</h2>
             <p class="text-sm text-ink-gray-6">{{ processed }} of {{ processTotal }} processed</p>
           </div>
-          <progress class="campaign-progress" :value="processed" :max="processTotal || 1" aria-label="Campaign processing progress" />
+          <Progress :value="100 * processed / (processTotal || 1)" aria-label="Campaign processing progress" />
           <dl class="grid grid-cols-3 gap-3 sm:grid-cols-5 lg:grid-cols-10">
             <div v-for="(value, label) in detail.delivery.counts" :key="label" class="rounded-8 bg-surface-gray-2 p-2">
               <dt class="text-xs text-ink-gray-6">{{ label }}</dt><dd class="mt-1 text-lg font-semibold">{{ value }}</dd>
@@ -342,15 +323,14 @@ function review(method, message) {
         <section v-if="detail.snapshot_hash" class="grid gap-3">
           <div class="flex flex-wrap items-end justify-between gap-2">
             <h2 class="text-lg font-semibold">Recipients</h2>
-            <label v-if="recipientStates.length" class="campaign-field">Filter by result
-              <select v-model="recipientFilter"><option value="">All results</option><option v-for="state in recipientStates" :key="state">{{ state }}</option></select>
-            </label>
+            <Select v-if="recipientStates.length" v-model="recipientFilter" label="Filter by result"
+              :options="[{ value: '', label: 'All results' }, ...recipientStates]" />
           </div>
-          <div v-if="visibleRecipients.length" class="max-h-[32rem] overflow-auto rounded-8 border border-outline-gray-2">
-            <table class="campaign-table">
+          <div v-if="visibleRecipients.length" class="workspace-table max-h-[32rem] overflow-auto rounded-8 border border-outline-gray-2">
+            <table>
               <thead><tr><th>Lead</th><th>Result</th><th>Detail</th><th>Personalized message</th></tr></thead>
               <tbody><tr v-for="row in visibleRecipients" :key="row.name">
-                <td><a :href="'#/lead/' + encodeURIComponent(row.lead)" class="font-medium text-teal-800 hover:underline">{{ row.lead_name || row.lead }}</a></td>
+                <td><a :href="'#/lead/' + encodeURIComponent(row.lead)" class="font-medium text-ink-blue-link hover:underline">{{ row.lead_name || row.lead }}</a></td>
                 <td><Badge :label="row.delivery_state || row.eligibility_state" :theme="tone(row.delivery_state || row.eligibility_state)" /><p v-if="row.delivery_updated_at" class="mt-1 whitespace-nowrap text-xs text-ink-gray-6">{{ date(row.delivery_updated_at, true) }}</p></td>
                 <td>{{ row.execution_reason || row.delivery_reason || row.decision_reason }}</td>
                 <td class="min-w-52 whitespace-pre-wrap text-sm text-ink-gray-6">{{ row.rendered_message || '—' }}</td>
@@ -373,49 +353,3 @@ function review(method, message) {
     </template>
   </section>
 </template>
-
-<style scoped>
-.campaign-field {
-  display: grid;
-  align-content: start;
-  gap: .375rem;
-  font-size: .875rem;
-  font-weight: 500;
-}
-.campaign-field :is(input, select, textarea) {
-  min-width: 0;
-  width: 100%;
-  border: 1px solid var(--outline-gray-2, #e2e5e3);
-  border-radius: .5rem;
-  background: var(--surface-gray-1, #fff);
-  padding: .45rem .55rem;
-  font: inherit;
-  font-weight: 400;
-}
-.campaign-field :is(input, select, textarea):focus-visible {
-  outline: 2px solid #127267;
-  outline-offset: 1px;
-}
-.campaign-table {
-  width: 100%;
-  text-align: left;
-  font-size: .875rem;
-}
-.campaign-table :is(th, td) {
-  padding: .65rem .75rem;
-  border-bottom: 1px solid var(--outline-gray-2, #e2e5e3);
-  vertical-align: top;
-}
-.campaign-table th {
-  background: var(--surface-gray-2, #f5f7f6);
-  white-space: nowrap;
-}
-.campaign-table tr:last-child td {
-  border-bottom: 0;
-}
-.campaign-progress {
-  width: 100%;
-  height: .5rem;
-  accent-color: #127267;
-}
-</style>

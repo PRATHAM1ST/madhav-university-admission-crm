@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { Alert, Button, Spinner } from 'frappe-ui'
+import { Alert, Button, DatePicker, Select, Spinner } from 'frappe-ui'
 import { call, callDuration } from './api'
 
 const props = defineProps({ revision: Number })
@@ -12,6 +12,7 @@ const detail = ref(null)
 const detailHeading = ref(null)
 const busy = ref(false)
 const error = ref('')
+const showDefinitions = ref(false)
 let dashboardRequest = 0
 let drillRequest = 0
 let drillTrigger
@@ -158,14 +159,10 @@ onMounted(() => load())
 
     <template v-if="report">
       <form class="performance-panel dashboard-filters" aria-label="Dashboard filters" @submit.prevent="load(selected)">
-        <label>From<input v-model="selected.start" type="date" required></label>
-        <label>To<input v-model="selected.end" type="date" required></label>
-        <label v-for="[field, label] in filterEntries" :key="field">{{ label }}
-          <select v-model="selected[field]">
-            <option value="">All</option>
-            <option v-for="option in report.options[field]" :key="option.name || option" :value="option.name || option">{{ option.label || option }}</option>
-          </select>
-        </label>
+        <DatePicker v-model="selected.start" label="From" required class="min-w-0" />
+        <DatePicker v-model="selected.end" label="To" required class="min-w-0" />
+        <Select v-for="[field, label] in filterEntries" :key="field" v-model="selected[field]" :label="label" class="min-w-0"
+          :options="[{ value: '', label: 'All' }, ...report.options[field].map(option => ({ value: option.name || option, label: option.label || option }))]" />
         <Button variant="solid" type="submit" :loading="busy">Apply filters</Button>
         <Button variant="outline" :disabled="busy" @click="load()">Reset</Button>
       </form>
@@ -204,9 +201,9 @@ onMounted(() => load())
           <span class="text-sm text-ink-gray-6">{{ siteDate(report.start) }} – {{ siteDate(report.end) }}</span>
         </div>
         <div class="metric-grid">
-          <button v-for="[key, label, unit] in admissions" :key="key" type="button" class="metric-card" @click="showList(key, label)">
+          <Button variant="ghost" v-for="[key, label, unit] in admissions" :key="key" type="button" class="workspace-content-button metric-card" @click="showList(key, label)">
             <span>{{ label }}</span><strong>{{ display(report.admissions[key], unit) }}</strong>
-          </button>
+          </Button>
         </div>
       </section>
 
@@ -215,10 +212,10 @@ onMounted(() => load())
           <div class="panel-heading"><h2 id="dashboard-funnel">Admissions conversion funnel</h2></div>
           <ul class="chart-list">
             <li v-for="[key, label] in funnel" :key="key">
-              <button type="button" class="chart-row" @click="showList(key, label)">
+              <Button variant="ghost" type="button" class="workspace-content-button chart-row" @click="showList(key, label)">
                 <span>{{ label }}</span><strong>{{ number(report.admissions[key]) }}</strong>
                 <span class="bar-track" aria-hidden="true"><span :style="{ width: barSize(report.admissions[key], report.admissions.total) }" /></span>
-              </button>
+              </Button>
             </li>
           </ul>
         </section>
@@ -226,12 +223,12 @@ onMounted(() => load())
           <div class="panel-heading"><h2 id="dashboard-lead-trend">Lead generation over time</h2></div>
           <div class="daily-scroll" tabindex="0" aria-label="Daily enquiry chart, scroll for more dates">
             <div class="daily-chart" :style="{ '--days': trend.length }">
-              <button v-for="day in trend" :key="day.day" type="button" class="day-button"
+              <Button variant="ghost" v-for="day in trend" :key="day.day" type="button" class="workspace-content-button day-button"
                 :aria-label="`${siteDate(day.day)}, ${number(day.enquiries)} enquiries`" :title="`${siteDate(day.day)} · ${number(day.enquiries)} enquiries`"
                 @click="showList('enquiry_day', `Enquiries on ${siteDate(day.day)}`, day.day)">
                 <span class="day-plot" aria-hidden="true"><span class="day-bar enquiries" :style="{ height: barSize(day.enquiries, enquiryMaximum) }" /></span>
                 <span class="day-label">{{ Number(day.day.slice(8)) }}</span>
-              </button>
+              </Button>
             </div>
           </div>
         </section>
@@ -240,10 +237,10 @@ onMounted(() => load())
           <p v-if="!breakdownRows[metric].rows.length" class="dashboard-empty">No enquiries match these filters.</p>
           <ul v-else class="chart-list breakdown-list">
             <li v-for="row in breakdownRows[metric].rows" :key="row.label">
-              <button type="button" class="chart-row" @click="showList(metric, `${label} · ${row.label || 'Unspecified'}`, row.label)">
+              <Button variant="ghost" type="button" class="workspace-content-button chart-row" @click="showList(metric, `${label} · ${row.label || 'Unspecified'}`, row.label)">
                 <span>{{ row.label || 'Unspecified' }}</span><strong>{{ number(row.count) }}</strong>
                 <span class="bar-track" aria-hidden="true"><span :style="{ width: barSize(row.count, breakdownRows[metric].maximum) }" /></span>
-              </button>
+              </Button>
             </li>
           </ul>
         </section>
@@ -252,10 +249,10 @@ onMounted(() => load())
       <section aria-labelledby="dashboard-operations">
         <div class="panel-heading"><h2 id="dashboard-operations">Operations</h2></div>
         <div class="metric-grid">
-          <button v-for="[key, label, unit] in operations" :key="key" type="button" class="metric-card" @click="showList(key, label)">
+          <Button variant="ghost" v-for="[key, label, unit] in operations" :key="key" type="button" class="workspace-content-button metric-card" @click="showList(key, label)">
             <span>{{ label }}</span><strong>{{ display(report.operations[key], unit) }}</strong>
             <small v-if="operationNote(key)">{{ operationNote(key) }}</small>
-          </button>
+          </Button>
         </div>
       </section>
 
@@ -264,7 +261,7 @@ onMounted(() => load())
           <div class="panel-heading"><h2 id="dashboard-activity">Daily communication activity</h2></div>
           <div class="daily-scroll" tabindex="0" aria-label="Daily activity chart, scroll for more dates">
             <div class="daily-chart" :style="{ '--days': trend.length }">
-              <button v-for="day in trend" :key="day.day" type="button" class="day-button"
+              <Button variant="ghost" v-for="day in trend" :key="day.day" type="button" class="workspace-content-button day-button"
                 :aria-label="`${siteDate(day.day)}, ${communicationSeries.map(([key, label]) => `${number(day[key])} ${label}`).join(', ')}`"
                 :title="`${siteDate(day.day)} · ${communicationSeries.map(([key, label]) => `${number(day[key])} ${label}`).join(' · ')}`"
                 @click="showList('communication_day', `Communication on ${siteDate(day.day)}`, day.day)">
@@ -272,7 +269,7 @@ onMounted(() => load())
                   <span v-for="[key] in communicationSeries" :key="key" class="day-bar" :class="key" :style="{ height: barSize(day[key], activityMaximum) }" />
                 </span>
                 <span class="day-label">{{ Number(day.day.slice(8)) }}</span>
-              </button>
+              </Button>
             </div>
           </div>
           <div class="chart-legend"><span v-for="[key, label] in communicationSeries" :key="key"><i :class="key" />{{ label }}</span></div>
@@ -283,7 +280,7 @@ onMounted(() => load())
             <table aria-labelledby="dashboard-channels">
               <thead><tr><th>Channel</th><th>Activity</th><th>Reached</th><th>Rate</th><th>Unresolved</th></tr></thead>
               <tbody><tr v-for="row in report.channels" :key="row.channel">
-                <td><button class="list-link" type="button" @click="showList('channel', `${row.channel} activity`, row.channel)">{{ row.channel === 'Voice' ? 'Calls' : row.channel }}</button></td>
+                <td><Button variant="ghost" class="list-link" type="button" @click="showList('channel', `${row.channel} activity`, row.channel)">{{ row.channel === 'Voice' ? 'Calls' : row.channel }}</Button></td>
                 <td>{{ number(row.events) }}</td><td>{{ number(row.positive) }}</td><td>{{ display(row.rate, '%') }}</td><td>{{ number(row.unresolved) }}</td>
               </tr></tbody>
             </table>
@@ -299,13 +296,13 @@ onMounted(() => load())
             <thead><tr><th>Counsellor</th><th>Active workload</th><th>Applicants reached</th><th>Calls connected</th><th>Follow-ups overdue</th></tr></thead>
             <tbody><tr v-for="member in report.counsellors" :key="member.name">
               <td class="font-medium">{{ member.label }}</td>
-              <td><button type="button" class="list-link" @click="showMember(member, 'workload', 'Active workload')">{{ number(member.workload) }}</button></td>
-              <td><button type="button" class="chart-row member-chart" @click="showMember(member, 'counsellor_reached', 'Applicants reached')">
+              <td><Button variant="ghost" type="button" class="list-link" @click="showMember(member, 'workload', 'Active workload')">{{ number(member.workload) }}</Button></td>
+              <td><Button variant="ghost" type="button" class="workspace-content-button chart-row member-chart" @click="showMember(member, 'counsellor_reached', 'Applicants reached')">
                 <strong>{{ number(member.contacted) }}</strong>
                 <span class="bar-track" aria-hidden="true"><span :style="{ width: barSize(member.contacted, teamMaximum) }" /></span>
-              </button></td>
-              <td><button type="button" class="list-link" @click="showMember(member, 'connected', 'Calls connected')">{{ number(member.connected) }}</button></td>
-              <td><button type="button" class="list-link" @click="showMember(member, 'overdue', 'Follow-ups overdue')">{{ number(member.overdue) }}</button></td>
+              </Button></td>
+              <td><Button variant="ghost" type="button" class="list-link" @click="showMember(member, 'connected', 'Calls connected')">{{ number(member.connected) }}</Button></td>
+              <td><Button variant="ghost" type="button" class="list-link" @click="showMember(member, 'overdue', 'Follow-ups overdue')">{{ number(member.overdue) }}</Button></td>
             </tr></tbody>
           </table>
         </div>
@@ -320,64 +317,62 @@ onMounted(() => load())
             <tbody><tr v-for="campaign in report.campaigns" :key="campaign.name">
               <td class="font-medium">{{ campaign.title }}</td><td>{{ campaign.state }}</td>
               <td v-for="[key, label] in [['eligible', 'Eligible'], ['excluded', 'Excluded'], ['attempts', 'Attempted'], ['delivered', 'Delivered'], ['failed', 'Failed'], ['unresolved', 'Unresolved']]" :key="key">
-                <button type="button" class="list-link" @click="showList(`campaign_${key}`, `${campaign.title} · ${label}`, campaign.name)">{{ number(campaign[key === 'attempts' ? 'attempted' : key]) }}</button>
+                <Button variant="ghost" type="button" class="list-link" @click="showList(`campaign_${key}`, `${campaign.title} · ${label}`, campaign.name)">{{ number(campaign[key === 'attempts' ? 'attempted' : key]) }}</Button>
               </td>
             </tr></tbody>
           </table>
         </div>
       </section>
 
-      <details class="performance-panel dashboard-definitions">
-        <summary class="cursor-pointer font-medium">Metric definitions</summary>
-        <dl>
+      <section class="performance-panel dashboard-definitions">
+        <Button variant="ghost" icon-left="lucide-info" :aria-expanded="showDefinitions" @click="showDefinitions = !showDefinitions">Metric definitions</Button>
+        <dl v-if="showDefinitions">
           <dt>Admissions</dt><dd>Enquiries created during the selected dates, using stage and assignment at the end of the period. New and lost use that stage. The funnel counts each enquiry once per reached milestone, with later stages counting towards earlier milestones. Applications completed requires a recorded Application Submitted stage. Conversion divides admitted enquiries by total enquiries in the cohort.</dd>
-          <dt>Workload and follow-ups</dt><dd>Workload is active enquiries currently assigned to counsellors. Overdue shows currently open tasks past their due time. Compliance divides on-time completions by elapsed due tasks in the period with a known outcome, including open ones. See <button type="button" class="list-link" @click="showList('followups_due', 'Due follow-ups')">all due follow-ups</button>.</dd>
+          <dt>Workload and follow-ups</dt><dd>Workload is active enquiries currently assigned to counsellors. Overdue shows currently open tasks past their due time. Compliance divides on-time completions by elapsed due tasks in the period with a known outcome, including open ones. See <Button variant="ghost" type="button" class="list-link" @click="showList('followups_due', 'Due follow-ups')">all due follow-ups</Button>.</dd>
           <dt>First response</dt><dd>Time from an assignment in the period to that assignee’s first attempted one-to-one outreach before the next assignment or period end.</dd>
           <dt>Calls and messages</dt><dd>Activity uses the first attempt or inbound time, falling back to request time for older outbound records. Outcomes reflect the latest recorded state. Connected calls include calls in progress. Missed calls are busy or unanswered calls. Average duration uses completed calls with a recorded duration. Rates use definite outcomes only.</dd>
           <dt>WhatsApp responses</dt><dd>Share of unique recipients with a delivered message and a later inbound message during the selected dates.</dd>
           <dt>Campaigns and counsellors</dt><dd>Campaigns count recipient decisions and message attempts separately. Counsellor communication uses the recorded actor, including for enquiries later reassigned.</dd>
         </dl>
-      </details>
+      </section>
     </template>
   </div>
 </template>
 
 <style scoped>
 .dashboard-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
-.dashboard-filters label { display: grid; gap: .35rem; flex: 1 1 8.5rem; font-size: .875rem; }
-.dashboard-filters input, .dashboard-filters select { @apply w-full min-w-0 rounded-6 border border-outline-gray-2 bg-surface-gray-1 px-2 py-1.5 text-base; }
 .panel-heading { @apply mb-3 flex flex-wrap items-center justify-between gap-2; }
 .panel-heading h2 { @apply text-lg font-semibold; }
 .metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .65rem; }
-.metric-card { @apply flex min-h-24 flex-col items-start gap-2 rounded-8 border border-outline-gray-2 bg-surface-base p-3 text-left text-sm; }
-.metric-card > span, .metric-card small { @apply text-ink-gray-6; }
+.metric-card { @apply !flex !h-auto min-h-24 flex-col !items-start !justify-start !whitespace-normal gap-2 rounded-8 border border-outline-gray-2 bg-surface-base p-3 text-left text-sm; }
+.metric-card > span:not(.truncate), .metric-card small { @apply text-ink-gray-6; }
 .metric-card strong { @apply text-xl font-semibold tabular-nums; }
 .metric-card small { margin-top: auto; }
-.metric-card:hover, .chart-row:hover, .day-button:hover { @apply border-teal-600 bg-teal-50; }
+.metric-card:hover, .chart-row:hover, .day-button:hover { @apply border-outline-blue-3 bg-surface-blue-2; }
 .chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; }
 .chart-list { @apply grid gap-1; }
 .breakdown-list { max-height: 18rem; overflow: auto; }
-.chart-row { @apply grid w-full grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 rounded-6 border border-transparent px-2 py-1.5 text-left text-sm; }
+.chart-row { @apply !grid !h-auto w-full grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 rounded-6 border border-transparent px-2 py-1.5 text-left text-sm; }
 .member-chart { @apply max-w-40; }
 .bar-track { @apply col-span-2 h-1.5 overflow-hidden rounded-full bg-surface-gray-2; }
-.bar-track span { @apply block h-full rounded-full bg-teal-600; }
+.bar-track span { @apply block h-full rounded-full bg-surface-blue-6; }
 .daily-scroll { overflow: auto; padding-block: .25rem; }
 .daily-chart { display: grid; grid-template-columns: repeat(var(--days), minmax(1rem, 1fr)); gap: .15rem; }
-.day-button { @apply grid gap-1 rounded-4 border border-transparent px-0.5; }
+.day-button { @apply !grid !h-auto gap-1 rounded-4 border border-transparent px-0.5; }
 .day-plot { @apply flex h-24 items-end justify-center gap-px border-b border-outline-gray-2; }
 .day-bar { width: 100%; max-width: .9rem; border-radius: 2px 2px 0 0; }
-.enquiries, .calls { @apply bg-teal-600; }
-.whatsapp { @apply bg-blue-600; }
-.sms { @apply bg-orange-500; }
+.enquiries, .calls { @apply bg-surface-blue-6; }
+.whatsapp { @apply bg-surface-green-7; }
+.sms { @apply bg-surface-orange-6; }
 .day-label { @apply py-1 text-xs text-ink-gray-6; }
 .chart-legend { @apply mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-ink-gray-6; }
 .chart-legend span { @apply inline-flex items-center gap-1.5; }
 .chart-legend i { @apply size-2 rounded-2; }
 .dashboard-empty { @apply py-2 text-sm text-ink-gray-6; }
-.detail-panel { @apply border-teal-600; }
-.list-link { @apply rounded-4 text-teal-800 underline decoration-teal-600/50 underline-offset-2; }
+.detail-panel { @apply border-outline-blue-3; }
+.list-link { @apply !h-auto !px-0 rounded-4 text-ink-blue-link underline underline-offset-2; text-decoration-color: var(--outline-blue-3); }
 .dashboard-definitions dl { @apply mt-4 grid gap-y-1 text-sm; }
 .dashboard-definitions dt { @apply font-medium; }
 .dashboard-definitions dd { @apply mb-2 text-ink-gray-6; }
-button:focus-visible, a:focus-visible, .daily-scroll:focus-visible { @apply outline outline-2 outline-offset-1 outline-teal-600; }
+a:focus-visible, .daily-scroll:focus-visible { outline: 2px solid var(--outline-blue-4); outline-offset: 1px; }
 </style>

@@ -346,14 +346,14 @@ async function leadAction(action, target) {
     if (action === 'schedule') {
       openDialog('Schedule follow-up', null, [
         { key: 'kind', label: 'Type', type: 'select', value: 'Follow-up', options: ['Follow-up', 'Callback', 'Appointment', 'Application deadline', 'Missing documents'] },
-        { key: 'due', label: 'Due date and time (IST)', type: 'datetime-local', required: true },
+        { key: 'due', label: 'Due date and time (IST)', type: 'datetime', required: true },
         { key: 'priority', label: 'Priority', type: 'select', value: 'Medium', options: ['High', 'Medium', 'Low'] },
         { key: 'notes', label: 'Notes', type: 'textarea' },
       ], 'Save follow-up', values => mutate('productivity.create_task', { lead, ...values, request_key: event_key }, 'Follow-up scheduled'))
     }
     if (action === 'note') openDialog('Save a counselling note', 'Set a follow-up time to create an assigned reminder.', [
       { key: 'content', label: 'Counselling note', type: 'textarea', required: true },
-      { key: 'follow_up', label: 'Follow-up time (IST)', type: 'datetime-local' },
+      { key: 'follow_up', label: 'Follow-up time (IST)', type: 'datetime' },
     ], 'Save note', values => mutate('add_note', { lead, content: values.content, follow_up: values.follow_up ? values.follow_up.replace('T', ' ') : null }, 'Note saved'))
     if (action === 'profile') editApplicant()
     if (action === 'call') openCall(target)
@@ -450,13 +450,13 @@ async function signOut() {
     <div v-else class="workspace-layout">
       <aside class="workspace-sidebar border-r border-outline-gray-2" aria-label="Workspace navigation">
         <Sidebar class="bg-surface-gray-1">
-          <button class="m-2 flex items-center gap-2.5 rounded-8 p-2 text-left hover:bg-surface-gray-2" @click="go('leads')">
+          <Button variant="ghost" class="workspace-content-button m-2 !h-auto !justify-start gap-2.5 p-2 text-left" @click="go('leads')">
             <img class="size-8 shrink-0" :src="'/assets/university_communications/images/mark.svg'" alt="" />
             <span><span class="block whitespace-nowrap text-base font-semibold">Admissions Connect</span><span class="mt-0.5 block text-sm text-ink-gray-6">Admissions workspace</span></span>
-          </button>
+          </Button>
           <nav class="flex-1 overflow-auto px-2" aria-label="Admissions pages">
             <SidebarLabel>Workspace</SidebarLabel>
-            <SidebarItem v-for="[id, label, icon] in availableNav" :key="id" :label="label" :icon="`lucide-${icon}`" :active="page === id || (id === 'leads' && page === 'lead')" @click="go(id)" />
+            <SidebarItem v-for="[id, label, icon] in availableNav" :key="id" :label="label" :icon="icon" :active="page === id || (id === 'leads' && page === 'lead')" @click="go(id)" />
             <SidebarLabel class="mt-3">Frappe</SidebarLabel>
             <SidebarItem label="Open CRM" icon="lucide-external-link" href="/crm" />
           </nav>
@@ -467,7 +467,7 @@ async function signOut() {
       </aside>
       <div class="workspace-main">
         <header class="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-outline-gray-2 px-4 py-2 sm:px-5">
-          <div class="flex items-center gap-2 text-base"><Button class="mobile-nav" variant="ghost" icon="lucide-menu" aria-label="Open navigation" @click="menu = true" /><button class="text-ink-gray-6 hover:underline" @click="go('leads')">Admissions</button><Icon name="lucide-chevron-right" class="size-3.5 text-ink-gray-5" /><span class="font-medium">{{ pageTitle }}</span></div>
+          <div class="flex items-center gap-2 text-base"><Button class="mobile-nav" variant="ghost" icon="lucide-menu" aria-label="Open navigation" @click="menu = true" /><Button variant="ghost" size="sm" class="!px-1" @click="go('leads')">Admissions</Button><Icon name="lucide-chevron-right" class="size-3.5 text-ink-gray-5" /><span class="font-medium">{{ pageTitle }}</span></div>
           <div class="flex items-center gap-2">
             <Button v-if="activeVoice?.record" variant="outline" :icon-left="activeVoice.record.direction === 'Incoming' ? 'lucide-phone-incoming' : 'lucide-phone'" @click="openCall(activeVoice.record)">{{ activeVoice.record.state === 'Unknown' ? 'Call awaiting review' : 'Active call' }} · {{ activeVoice.record.lead_name }}</Button>
             <Badge label="Simulation mode" theme="amber" />
@@ -512,7 +512,7 @@ async function signOut() {
         </main>
       </div>
     </div>
-    <Dialog v-model:open="menu" title="Workspace"><div class="flex flex-col gap-1"><SidebarItem v-for="[id, label, icon] in availableNav" :key="id" :label="label" :icon="`lucide-${icon}`" :active="page === id" @click="go(id)" /><SidebarItem label="Open Frappe CRM" icon="lucide-external-link" href="/crm" /><SidebarItem label="Sign out" icon="lucide-log-out" @click="signOut" /></div></Dialog>
+    <Dialog v-model:open="menu" title="Workspace"><div class="flex flex-col gap-1"><SidebarItem v-for="[id, label, icon] in availableNav" :key="id" :label="label" :icon="icon" :active="page === id" @click="go(id)" /><SidebarItem label="Open Frappe CRM" icon="lucide-external-link" href="/crm" /><SidebarItem label="Sign out" icon="lucide-log-out" @click="signOut" /></div></Dialog>
     <WorkspaceDialog :dialog="modal" @close="modal = null" @saved="modal = null" />
     <DistributionDialog v-if="distribution" :leads="distribution" @close="distribution = null" @distributed="distributed" />
     <CallConsole v-if="consoleCall" :key="consoleCall.initial?.id || consoleCall.lead?.name" v-bind="consoleCall" @close="consoleCall = null" @changed="callChanged" @shared="refreshCommunication" />

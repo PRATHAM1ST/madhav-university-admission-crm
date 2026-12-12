@@ -1,15 +1,15 @@
 <script setup>
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
-import { Badge, Button, Icon, Select, TextInput } from 'frappe-ui'
+import { Badge, Button, DatePicker, Icon, Popover, Select, TextInput } from 'frappe-ui'
 import { call, date, plain } from './api'
 import { workspaceContext } from './leadWorkspace'
 
 const { detail, action, openPanel } = inject(workspaceContext)
 const kinds = {
-  WhatsApp: ['message-circle', 'whatsapp'], SMS: ['message-square', 'sms'], Call: ['phone', 'calling'],
-  Note: ['sticky-note', 'notes'], Task: ['calendar-check', 'tasks'], Assignment: ['user-round', 'applicant'],
-  Consent: ['shield-check', 'applicant'], Stage: ['signpost', 'applicant'], Campaign: ['send', null],
-  'Provider event': ['activity', null],
+  WhatsApp: ['lucide-message-circle', 'whatsapp'], SMS: ['lucide-message-square', 'sms'], Call: ['lucide-phone', 'calling'],
+  Note: ['lucide-sticky-note', 'notes'], Task: ['lucide-calendar-check', 'tasks'], Assignment: ['lucide-user-round', 'applicant'],
+  Consent: ['lucide-shield-check', 'applicant'], Stage: ['lucide-signpost', 'applicant'], Campaign: ['lucide-send', null],
+  'Provider event': ['lucide-activity', null],
 }
 const kind = ref('')
 const actor = ref('')
@@ -95,21 +95,23 @@ function linkLabel(row) {
         <Select v-model="kind" aria-label="Activity type" :options="[{ label: 'All activity', value: '' }, ...Object.keys(kinds)]" />
         <TextInput v-model="actor" class="min-w-24 flex-1" aria-label="Activity actor" placeholder="Filter by actor" />
       </div>
-      <details class="lead-date-filters" :class="{ 'lead-date-filters-applied': start || end }">
-        <summary>Date range<span v-if="start || end" class="sr-only"> applied</span></summary>
-        <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
-          <label class="flex items-center gap-1">From <input v-model="start" type="date" class="rounded-8 border-outline-gray-2 text-xs" /></label>
-          <label class="flex items-center gap-1">Through <input v-model="end" type="date" class="rounded-8 border-outline-gray-2 text-xs" /></label>
-          <Button v-if="start || end" size="sm" variant="ghost" @click="start = ''; end = ''">Clear dates</Button>
+      <Popover align="start">
+        <template #trigger>
+          <Button size="sm" :variant="start || end ? 'subtle' : 'ghost'" icon-left="lucide-calendar-range"
+            :aria-label="start || end ? 'Date range applied' : 'Date range'">Date range</Button>
+        </template>
+        <div class="grid gap-2 p-3">
+          <DatePicker v-model="start" label="From" />
+          <DatePicker v-model="end" label="Through" />
         </div>
-      </details>
+      </Popover>
     </div>
     <div>
-      <p v-if="error" role="alert" class="text-sm text-red-800">{{ error }}</p>
+      <p v-if="error" role="alert" class="text-sm text-ink-red-7">{{ error }}</p>
       <p v-else-if="!rows.length" class="lead-section-empty">{{ busy ? 'Loading activity…' : 'No activity matches these filters.' }}</p>
       <ol v-if="rows.length" class="lead-timeline" aria-label="Activity events">
         <li v-for="row in rows.slice(0, visibleLimit)" :key="row.activity_key">
-          <span class="lead-timeline-marker"><Icon :name="`lucide-${kinds[row.kind][0]}`" class="size-3.5" /></span>
+          <span class="lead-timeline-marker"><Icon :name="kinds[row.kind][0]" class="size-3.5" /></span>
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
               <p class="flex flex-wrap items-baseline gap-x-2"><strong class="text-sm">{{ row.kind }}</strong><span class="text-xs text-ink-gray-6">{{ row.actor }}</span></p>
@@ -118,7 +120,7 @@ function linkLabel(row) {
             <p v-if="row.content" class="mt-1 whitespace-pre-wrap break-words text-sm">{{ ['Note', 'Task', 'Call'].includes(row.kind) ? plain(row.content) : row.content }}</p>
             <div class="mt-1 flex flex-wrap items-center gap-1">
               <Badge v-if="row.outcome" :label="row.outcome" />
-              <RouterLink v-if="row.kind === 'Campaign'" :to="row.document ? { name: 'campaign', params: { id: row.document } } : { name: 'campaigns' }" class="text-xs text-teal-800 underline">{{ linkLabel(row) }}</RouterLink>
+              <RouterLink v-if="row.kind === 'Campaign'" :to="row.document ? { name: 'campaign', params: { id: row.document } } : { name: 'campaigns' }" class="text-xs text-ink-blue-link underline">{{ linkLabel(row) }}</RouterLink>
               <Button v-else size="sm" variant="ghost" @click="follow(row)">{{ linkLabel(row) }}</Button>
             </div>
           </div>

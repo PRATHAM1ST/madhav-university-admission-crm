@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, provide, ref, shallowRef, toRef, watch } from 'vue'
-import { Avatar, Badge, Button, Icon } from 'frappe-ui'
+import { Avatar, Badge, Button, Icon, Popover } from 'frappe-ui'
 import { DockviewVue, themeLight } from 'dockview-vue'
 import 'dockview-vue/dist/styles/dockview.css'
 import LeadPanel from './LeadPanel.vue'
@@ -30,7 +30,7 @@ const view = shallowRef(null)
 const active = ref('')
 const isMaximized = ref(false)
 const canCollapse = ref(false)
-const layoutMenu = ref(null)
+const layoutMenu = ref(false)
 const layoutStatus = ref('')
 const user = props.boot.user
 let savingTimer
@@ -142,7 +142,7 @@ function trackActive() {
 }
 
 function closeMenu() {
-  if (layoutMenu.value) layoutMenu.value.open = false
+  layoutMenu.value = false
 }
 
 function showPanel(id) {
@@ -206,8 +206,8 @@ function maximize() {
         <div class="lead-section-heading lead-communications-heading">
           <h2 id="lead-communications-title">Communications</h2>
           <span v-if="layoutStatus" role="status" class="text-xs text-ink-gray-6">{{ layoutStatus }}</span>
-          <details v-if="desktop" ref="layoutMenu" class="lead-layout-menu" @keydown.esc.stop="closeMenu">
-            <summary><Icon name="lucide-panel-top" class="size-4" /> Layout <Icon name="lucide-chevron-down" class="size-3.5" /></summary>
+          <Popover v-if="desktop" v-model:open="layoutMenu" align="end">
+            <template #trigger><Button size="sm" variant="ghost" icon-left="lucide-panel-top" icon-right="lucide-chevron-down">Layout</Button></template>
             <div class="lead-layout-options">
               <Button size="sm" variant="ghost" icon-left="lucide-rotate-ccw" @click="arrange('default')">Reset to tabs</Button>
               <Button size="sm" variant="ghost" icon-left="lucide-columns-2" @click="arrange('split')">Side by side</Button>
@@ -216,12 +216,12 @@ function maximize() {
               <div class="my-1 border-t border-outline-gray-2" />
               <Button v-for="(title, id) in panelTitles" :key="id" size="sm" variant="ghost" @click="showPanel(id)">Open {{ title }}</Button>
             </div>
-          </details>
+          </Popover>
         </div>
         <DockviewVue v-if="desktop" class="lead-dock" :theme="themeLight" :disable-floating-groups="true" @ready="onReady" />
         <template v-else>
           <div class="dock-mobile-tabs" role="group" aria-label="Communication channels">
-            <button v-for="(title, id) in mobileChannels" :key="id" :aria-pressed="mobilePanel === id" @click="mobilePanel = id">{{ title }}</button>
+            <Button variant="ghost" v-for="(title, id) in mobileChannels" :key="id" :aria-pressed="mobilePanel === id" @click="mobilePanel = id">{{ title }}</Button>
           </div>
           <div class="dock-mobile-content"><LeadPanel :panel="mobilePanel" /></div>
         </template>

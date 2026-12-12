@@ -1,6 +1,6 @@
 <script setup>
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { Badge, Button, Dialog, Icon, Select } from 'frappe-ui'
+import { Badge, Button, Dialog, Icon, Select, TextInput, Textarea } from 'frappe-ui'
 import { call, date } from './api'
 import { leadDraft, workspaceContext } from './leadWorkspace'
 import WhatsAppTemplates from './WhatsAppTemplates.vue'
@@ -50,11 +50,11 @@ const canRespondToMessage = computed(() => canReply.value && !activeMessage.valu
 let latestRequest = 0
 let searchTimer
 const delivery = {
-  Queued: ['Queued', 'clock'], Dispatching: ['Sending', 'loader-circle'],
-  Accepted: ['Provider accepted', 'clock'], Sent: ['Sent', 'check'],
-  Delivered: ['Delivered', 'check-check'], Read: ['Read', 'check-check'],
-  Failed: ['Failed', 'circle-alert'], Unknown: ['Awaiting reconciliation', 'circle-help'],
-  Suppressed: ['Suppressed', 'ban'], Cancelled: ['Cancelled', 'ban'],
+  Queued: ['Queued', 'lucide-clock'], Dispatching: ['Sending', 'lucide-loader-circle'],
+  Accepted: ['Provider accepted', 'lucide-clock'], Sent: ['Sent', 'lucide-check'],
+  Delivered: ['Delivered', 'lucide-check-check'], Read: ['Read', 'lucide-check-check'],
+  Failed: ['Failed', 'lucide-circle-alert'], Unknown: ['Awaiting reconciliation', 'lucide-circle-help'],
+  Suppressed: ['Suppressed', 'lucide-ban'], Cancelled: ['Cancelled', 'lucide-ban'],
 }
 const quickReplies = ['How can I help with your application?', 'Thank you for confirming.', '😊', '👍']
 const lastIncoming = computed(() => items.value.findLast(row => row.incoming))
@@ -233,19 +233,19 @@ function submit() {
           <h3 class="text-base font-semibold">WhatsApp conversation</h3>
           <p class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-gray-6">
             <span v-if="endpoint?.phone_e164">{{ endpoint.phone_e164 }}</span>
-            <span :class="{ 'text-teal-800': endpoint?.reply_window_open }">{{ endpoint?.reply_window_open ? `Replies open until ${date(endpoint.reply_window_ends, true)}` : 'Approved templates only' }}</span>
+            <span :class="{ 'text-ink-blue-link': endpoint?.reply_window_open }">{{ endpoint?.reply_window_open ? `Replies open until ${date(endpoint.reply_window_ends, true)}` : 'Approved templates only' }}</span>
           </p>
         </div>
         <div class="wa-header-actions">
           <Button v-if="unread && !query && lastIncoming" variant="ghost" size="sm" @click="markRead">Mark {{ unread }} read</Button>
           <Button variant="ghost" size="sm" icon="lucide-search" aria-label="Search messages" title="Search messages" :aria-expanded="searchOpen" @click="toggleSearch" />
-          <button type="button" class="wa-consent-trigger" :aria-label="`Contact consent · ${consentState}`" @click="dialog = 'consent'">
+          <Button variant="outline" size="sm" type="button" class="workspace-content-button wa-consent-trigger" :aria-label="`Contact consent · ${consentState}`" @click="dialog = 'consent'">
             <Icon name="lucide-shield-check" class="size-3.5" /><span>Consent</span><Badge :label="consentState" :theme="consentTheme" />
-          </button>
+          </Button>
         </div>
       </div>
       <div v-if="searchOpen" class="wa-search">
-        <input ref="searchInput" v-model="query" type="search" aria-label="Search WhatsApp history" placeholder="Search messages" @keydown.esc.stop="toggleSearch" />
+        <TextInput ref="searchInput" class="min-w-0 flex-1" v-model="query" type="search" aria-label="Search WhatsApp history" placeholder="Search messages" @keydown.esc.stop="toggleSearch" />
         <Button variant="ghost" size="sm" icon="lucide-x" aria-label="Close search" @click="toggleSearch" />
       </div>
       <p v-if="endpoint?.blocked_reason" class="wa-notice" role="status">{{ endpoint.blocked_reason }}</p>
@@ -261,12 +261,12 @@ function submit() {
           <img v-if="item.media?.kind === 'image'" :src="item.media.url" :alt="item.media.filename" loading="lazy" class="mb-1 max-h-52 max-w-full rounded-8 object-contain" />
           <video v-if="item.media?.kind === 'video'" controls preload="none" :src="item.media.url" class="mb-1 max-h-52 max-w-full" />
           <audio v-if="item.media?.kind === 'audio'" controls preload="none" :src="item.media.url" class="mb-1 max-w-full" />
-          <a v-if="item.media" :href="item.media.url" :download="item.media.filename" class="text-teal-800 underline">{{ item.media.filename }}</a>
+          <a v-if="item.media" :href="item.media.url" :download="item.media.filename" class="text-ink-blue-link underline">{{ item.media.filename }}</a>
           <p v-if="item.content !== item.media?.filename" class="whitespace-pre-wrap" :aria-label="item.reaction ? 'Reaction' : undefined">{{ item.content }}</p>
           <div class="flex flex-wrap items-center justify-end gap-1.5 text-xs text-ink-gray-6">
             <span>{{ date(item.creation, true) }}</span>
-            <span v-if="delivery[item.state]" class="flex items-center gap-1" :class="{ 'text-blue-700': item.state === 'Read' }" :title="delivery[item.state][0]">
-              <Icon :name="'lucide-' + delivery[item.state][1]" class="size-3.5" />
+            <span v-if="delivery[item.state]" class="flex items-center gap-1" :class="{ 'text-ink-blue-5': item.state === 'Read' }" :title="delivery[item.state][0]">
+              <Icon :name="delivery[item.state][1]" class="size-3.5" />
               <span class="sr-only">{{ delivery[item.state][0] }}</span>
             </span>
             <Button type="button" icon="lucide-ellipsis" size="sm" variant="ghost" aria-label="Message actions" title="Message actions" @click="openMessage(item)" />
@@ -277,23 +277,23 @@ function submit() {
     </div>
     <form class="wa-composer" @submit.prevent="submit">
       <div v-if="draft.template" class="wa-draft-context">
-        <Icon name="lucide-file-text" class="size-4 shrink-0 text-teal-800" />
+        <Icon name="lucide-file-text" class="size-4 shrink-0 text-ink-blue-link" />
         <span class="min-w-0 flex-1 truncate text-sm">{{ template?.title || 'Template unavailable' }}</span>
         <Button type="button" size="sm" variant="ghost" @click="openTemplates">Preview</Button>
         <Button type="button" size="sm" variant="ghost" icon="lucide-x" aria-label="Remove template" @click="draft.template = ''" />
       </div>
       <div v-else class="wa-reply-content">
         <div v-if="draft.replyTo" class="wa-draft-context">
-          <Icon name="lucide-reply" class="size-4 shrink-0 text-teal-800" />
+          <Icon name="lucide-reply" class="size-4 shrink-0 text-ink-blue-link" />
           <span class="min-w-0 flex-1 truncate text-sm">{{ draft.replyTo.content }}</span>
           <Button type="button" size="sm" variant="ghost" icon="lucide-x" aria-label="Remove quoted message" @click="draft.replyTo = null" />
         </div>
         <div v-if="draft.attachment" class="wa-draft-context">
-          <Icon name="lucide-paperclip" class="size-4 shrink-0 text-teal-800" />
+          <Icon name="lucide-paperclip" class="size-4 shrink-0 text-ink-blue-link" />
           <span class="min-w-0 flex-1 truncate text-sm">{{ draft.attachment.filename }}</span>
           <Button type="button" size="sm" variant="ghost" icon="lucide-x" :aria-label="`Remove ${draft.attachment.filename}`" @click="draft.attachment = null" />
         </div>
-        <textarea v-if="canReply && draft.attachment?.kind !== 'audio'" ref="replyInput" v-model="draft.reply" class="wa-reply" rows="2" :maxlength="draft.attachment ? 1024 : 2000" aria-label="WhatsApp reply" :placeholder="draft.attachment ? 'Add a caption…' : 'Write a reply…'" />
+        <Textarea v-if="canReply && draft.attachment?.kind !== 'audio'" ref="replyInput" v-model="draft.reply" class="wa-reply" :rows="2" :maxlength="draft.attachment ? 1024 : 2000" aria-label="WhatsApp reply" :placeholder="draft.attachment ? 'Add a caption…' : 'Write a reply…'" />
         <p v-else-if="!endpoint?.reply_window_open && !endpoint?.blocked_reason" class="text-sm text-ink-gray-6">Choose an approved template to message this applicant.</p>
       </div>
       <div class="wa-compose-toolbar">

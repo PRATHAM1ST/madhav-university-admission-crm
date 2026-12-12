@@ -209,7 +209,7 @@ onUnmounted(() => {
             <label class="grid gap-2 text-sm font-medium">Outcome
               <Select v-model="draft.outcome" :options="[{ label: 'Choose an outcome', value: '' }, ...outcomes]" />
             </label>
-            <FormControl v-model="draft.followUp" label="Follow-up time (IST)" type="datetime-local" />
+            <FormControl v-model="draft.followUp" label="Follow-up time (IST)" type="datetime" />
             <label class="grid gap-2 text-sm font-medium">Update admission stage
               <Select v-model="draft.stage" :options="[{ label: 'Keep current stage', value: '' }, ...stages]" />
             </label>

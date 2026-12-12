@@ -14,6 +14,7 @@ const duplicates = ref(null)
 const review = ref({})
 const reviewStatus = ref('')
 const checking = ref(false)
+const showApplicantDetails = ref(false)
 const applicantFacts = [
   ['Programme', 'uc_programme'], ['Intake', 'uc_cycle'], ['Campus', 'uc_campus'],
   ['Previous institution', 'uc_previous_institution'], ['Qualification', 'uc_qualification'],
@@ -60,13 +61,13 @@ async function reviewDuplicate(name) {
         <label class="grid min-w-0 gap-1.5 text-sm">Admission stage<Select :model-value="lead.uc_stage" :options="boot.stages" @update:model-value="stage => update({ stage })" /></label>
         <label class="grid min-w-0 gap-1.5 text-sm">Priority<Select :model-value="lead.uc_priority" :options="['Normal', 'High']" @update:model-value="priority => update({ priority })" /></label>
       </div>
-      <details class="mt-3 border-t border-outline-gray-1 pt-2">
-        <summary class="cursor-pointer rounded text-sm font-medium">More applicant details</summary>
-        <dl class="lead-facts mt-3">
+      <div class="mt-3 border-t border-outline-gray-1 pt-2">
+        <Button variant="ghost" size="sm" icon-left="lucide-list" :aria-expanded="showApplicantDetails" @click="showApplicantDetails = !showApplicantDetails">More applicant details</Button>
+        <dl v-if="showApplicantDetails" class="lead-facts mt-3">
           <div v-for="[label, field] in applicantFacts" :key="field"><dt>{{ label }}</dt><dd>{{ lead[field] || '—' }}</dd></div>
           <div><dt>Scholarship interest</dt><dd>{{ lead.uc_scholarship_interest ? 'Yes' : '—' }}</dd></div>
         </dl>
-      </details>
+      </div>
       <div class="mt-3 border-t border-outline-gray-1 pt-2">
         <Button size="sm" variant="ghost" :loading="checking" @click="checkDuplicates">Check for duplicate enquiries</Button>
         <p v-if="duplicates?.length === 0" class="mt-2 text-sm text-ink-gray-6">No accessible enquiries match.</p>
@@ -74,9 +75,8 @@ async function reviewDuplicate(name) {
           <RouterLink :to="{ name: 'lead', params: { id: item.name } }" class="font-medium underline">{{ item.lead_name }}</RouterLink>
           <p class="text-xs text-ink-gray-6">{{ item.reason }} · {{ item.uc_programme }} {{ item.uc_cycle }}</p>
           <div v-if="boot.is_manager" class="flex gap-1">
-            <select v-model="review[item.name]" :aria-label="`Review match for ${item.lead_name}`" class="min-w-0 rounded border-outline-gray-2 text-xs">
-              <option :value="undefined">Review match</option><option>Separate applicants</option><option>Duplicate enquiry</option>
-            </select>
+            <Select v-model="review[item.name]" :aria-label="'Review match for ' + item.lead_name" size="sm" class="min-w-0"
+              placeholder="Review match" :options="['Separate applicants', 'Duplicate enquiry']" />
             <Button size="sm" :disabled="checking || !review[item.name]" @click="reviewDuplicate(item.name)">Save</Button>
           </div>
         </div>

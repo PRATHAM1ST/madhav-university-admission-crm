@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Alert, Badge, Button, Dialog, Icon, TextInput } from 'frappe-ui'
+import { Alert, Badge, Button, DatePicker, Checkbox, Dialog, Icon, Popover, Select, Skeleton, TextInput } from 'frappe-ui'
 import { call, date, tone } from './api'
 
 const props = defineProps({
@@ -44,7 +44,38 @@ const dragTarget = ref('')
 const searchInput = ref(null)
 const rows = computed(() => data.value?.items || [])
 const stages = computed(() => props.boot.stages)
-const visibleViews = computed(() => views.filter(([id]) => id !== 'intake' || props.boot.is_manager))
+const viewOptions = computed(() => views.filter(([id]) => id !== 'intake' || props.boot.is_manager)
+  .map(([value, title]) => ({
+    value, label: data.value?.counts?.[value] == null ? title : title + ' (' + data.value.counts[value] + ')',
+  })))
+const sortOptions = [
+  { value: 'updated', label: 'Recently updated' }, { value: 'newest', label: 'Newest enquiry' },
+  { value: 'name', label: 'Applicant name' }, { value: 'due', label: 'Follow-up time' },
+]
+const stageOptions = computed(() => stages.value.map(value => ({ value, label: stageLabels[value] || value })))
+const fileInput = ref(null)
+const fileName = ref('')
+let fileRequest = 0
+
+async function readCsv(event) {
+  const revision = ++fileRequest
+  const file = event.target.files[0]
+  csvPreview.value = null
+  csvText.value = ''
+  fileName.value = file?.name || ''
+  if (!file) return
+  if (file.size > 100000) { error.value = 'Choose a CSV file smaller than 100 KB.'; return }
+  try {
+    const content = await file.text()
+    if (revision === fileRequest) { csvText.value = content; error.value = '' }
+  } catch {
+    if (revision === fileRequest) error.value = 'The CSV file could not be read.'
+  }
+}
+
+function toggleColumn(key, checked) {
+  shown.value = checked ? [...new Set([...shown.value, key])] : shown.value.filter(column => column !== key)
+}
 let controller
 let debounce
 
@@ -94,7 +125,7 @@ function handleSearchKey(event) {
   if (event.key === '/' && !event.defaultPrevented && !modal.value
     && !event.target.closest?.('input, textarea, select, [contenteditable]')) {
     event.preventDefault()
-    searchInput.value?.$el.querySelector('input')?.focus()
+    searchInput.value?.focus()
   }
 }
 onMounted(async () => {
@@ -218,21 +249,18 @@ function cell(row, field) {
       <h1 class="text-2xl font-semibold">Admissions leads</h1>
       <div class="flex flex-wrap gap-2">
         <Button v-if="boot.can_export" variant="outline" @click="download">Export CSV</Button>
-        <Button v-if="boot.is_manager" variant="outline" @click="csvText = ''; csvPreview = null; error = ''; modal = 'import'">Import CSV</Button>
+        <Button v-if="boot.is_manager" variant="outline" @click="csvText = ''; csvPreview = null; fileName = ''; fileRequest++; error = ''; modal = 'import'">Import CSV</Button>
         <Button variant="solid" icon-left="lucide-plus" @click="emit('new')">New lead</Button>
       </div>
     </header>
 
     <div class="grid gap-3 rounded-8 border border-outline-gray-2 p-3">
       <div class="flex flex-wrap items-center gap-2">
-        <TextInput ref="searchInput" v-model="filters.search" type="search" icon-left="lucide-search" aria-label="Search leads" placeholder="Search leads" class="min-w-44 flex-1" maxlength="120" />
-        <select v-model="filters.view" aria-label="Lead view" class="rounded border-outline-gray-2 text-sm">
-          <option v-for="[id, title] in visibleViews" :key="id" :value="id">{{ title }}{{ data?.counts?.[id] != null ? ` (${data.counts[id]})` : '' }}</option>
-        </select>
-        <select v-model="filters.sort" aria-label="Sort leads" class="rounded border-outline-gray-2 text-sm">
-          <option value="updated">Recently updated</option><option value="newest">Newest enquiry</option>
-          <option value="name">Applicant name</option><option value="due">Follow-up time</option>
-        </select>
+        <TextInput ref="searchInput" v-model="filters.search" type="search" aria-label="Search leads" placeholder="Search leads" class="min-w-44 flex-1" maxlength="120">
+            <template #prefix><Icon name="lucide-search" class="size-4 text-ink-gray-5" /></template>
+          </TextInput>
+        <Select v-model="filters.view" aria-label="Lead view" :options="viewOptions" />
+        <Select v-model="filters.sort" aria-label="Sort leads" :options="sortOptions" />
         <Button variant="outline" icon-left="lucide-list-filter" :aria-expanded="advanced" @click="advanced = !advanced">Filters</Button>
         <div class="flex" role="group" aria-label="Lead layout">
           <Button :variant="mode === 'table' ? 'solid' : 'ghost'" :aria-pressed="mode === 'table'" @click="mode = 'table'">Table</Button>
@@ -240,29 +268,31 @@ function cell(row, field) {
         </div>
       </div>
       <div v-if="advanced" class="grid gap-3 border-y border-outline-gray-1 py-3 sm:grid-cols-3 lg:grid-cols-5">
-        <label class="grid gap-1 text-sm">Stage<select v-model="filters.stage" class="min-w-0 rounded border-outline-gray-2 text-sm"><option value="">All stages</option><option v-for="stage in stages" :key="stage" :value="stage">{{ stageLabels[stage] || stage }}</option></select></label>
-        <label class="grid gap-1 text-sm">Priority<select v-model="filters.priority" class="min-w-0 rounded border-outline-gray-2 text-sm"><option value="">Any priority</option><option>Normal</option><option>High</option></select></label>
-        <label v-for="[key, title] in [['programme', 'Programme'], ['intake', 'Intake'], ['source', 'Enquiry source'], ['city', 'Location'], ['campus', 'Preferred campus']]" :key="key" class="grid min-w-0 gap-1 text-sm">{{ title }}<TextInput v-model="filters[key]" maxlength="120" /></label>
-        <label v-if="boot.is_manager" class="grid min-w-0 gap-1 text-sm">Counsellor email<TextInput v-model="filters.owner" type="email" maxlength="140" /></label>
-        <label class="grid gap-1 text-sm">Enquiry from<input v-model="filters.start" type="date" class="min-w-0 rounded border-outline-gray-2 text-sm" /></label>
-        <label class="grid gap-1 text-sm">Enquiry through<input v-model="filters.end" type="date" class="min-w-0 rounded border-outline-gray-2 text-sm" /></label>
+        <Select v-model="filters.stage" label="Stage" :options="[{ value: '', label: 'All stages' }, ...stageOptions]" />
+        <Select v-model="filters.priority" label="Priority" :options="[{ value: '', label: 'Any priority' }, 'Normal', 'High']" />
+        <TextInput v-for="[key, title] in [['programme', 'Programme'], ['intake', 'Intake'], ['source', 'Enquiry source'], ['city', 'Location'], ['campus', 'Preferred campus']]" :key="key" v-model="filters[key]" :label="title" class="min-w-0" maxlength="120" />
+        <TextInput v-if="boot.is_manager" v-model="filters.owner" label="Counsellor email" type="email" class="min-w-0" maxlength="140" />
+        <DatePicker v-model="filters.start" label="Enquiry from" class="min-w-0" />
+        <DatePicker v-model="filters.end" label="Enquiry through" class="min-w-0" />
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <Button v-for="view in saved" :key="view.label" size="sm" variant="outline" @click="applyView(view)">{{ view.label }}</Button>
         <Button size="sm" variant="ghost" icon-left="lucide-bookmark" @click="label = ''; error = ''; modal = 'save'">Save view</Button>
         <Button v-if="saved.length" size="sm" variant="ghost" @click="label = saved[0].label; error = ''; modal = 'delete'">Manage saved views</Button>
-        <details v-if="mode === 'table'" class="relative ml-auto text-sm">
-          <summary class="cursor-pointer rounded p-1.5 font-medium">Columns</summary>
-          <div class="absolute right-0 z-10 grid w-40 gap-2 rounded-8 border border-outline-gray-2 bg-white p-3 shadow-lg">
-            <label v-for="(name, key) in columns" :key="key" class="flex items-center gap-2"><input v-model="shown" type="checkbox" :value="key" />{{ name }}</label>
-          </div>
-        </details>
+        <div v-if="mode === 'table'" class="ml-auto">
+          <Popover align="end">
+            <template #trigger><Button size="sm" variant="ghost" icon-left="lucide-columns-3">Columns</Button></template>
+            <div class="grid min-w-36 gap-2 p-3">
+              <Checkbox v-for="(name, key) in columns" :key="key" :label="name" :model-value="shown.includes(key)" @update:model-value="checked => toggleColumn(key, checked)" />
+            </div>
+          </Popover>
+        </div>
       </div>
     </div>
 
     <Alert v-if="error && !modal" :title="error" theme="red" role="alert" />
     <div v-if="boot.is_manager && rows.length" class="flex flex-wrap items-center gap-3 text-sm">
-      <label class="flex items-center gap-2"><input type="checkbox" :disabled="loading" :checked="selected.length === rows.length" :indeterminate="selected.length > 0 && selected.length < rows.length" @change="selected = $event.target.checked ? rows.map(row => row.name) : []" />Select this page</label>
+      <Checkbox label="Select this page" :disabled="loading" :model-value="selected.length === rows.length" :indeterminate="selected.length > 0 && selected.length < rows.length" @update:model-value="checked => selected = checked ? rows.map(row => row.name) : []" />
       <span v-if="selected.length" role="status">{{ selected.length }} selected</span>
       <Button size="sm" variant="outline" :disabled="!selected.length || loading" @click="emit('distribute', [...selected])">Distribute leads</Button>
       <Button size="sm" variant="outline" :disabled="!selected.length || loading" @click="stageChange = { stage: '' }; lostReason = ''; modal = 'stage'">Change stage</Button>
@@ -270,7 +300,7 @@ function cell(row, field) {
 
     <section :aria-busy="loading" class="min-w-0">
       <div v-if="loading && !data" aria-label="Loading leads" class="grid gap-3 rounded-8 border border-outline-gray-2 p-4">
-        <div v-for="n in 4" :key="n" class="h-9 animate-pulse rounded bg-surface-gray-2" />
+        <Skeleton v-for="n in 4" :key="n" class="h-9 w-full" />
       </div>
       <p v-else-if="!rows.length && mode === 'table'" class="rounded-8 border border-outline-gray-2 p-10 text-center text-ink-gray-6">No leads match these filters.</p>
       <div v-else-if="mode === 'table'" class="workspace-table rounded-8 border border-outline-gray-2">
@@ -278,7 +308,7 @@ function cell(row, field) {
           <thead><tr><th v-if="boot.is_manager"><span class="sr-only">Selection</span></th><th>Applicant</th><th v-for="key in shown" :key="key">{{ columns[key] }}</th></tr></thead>
           <tbody>
             <tr v-for="row in rows" :key="row.name" :class="{ 'bg-surface-gray-1': selected.includes(row.name) }">
-              <td v-if="boot.is_manager"><input type="checkbox" :checked="selected.includes(row.name)" :disabled="loading" :aria-label="`Select ${row.lead_name}`" @change="select(row.name, $event.target.checked)" /></td>
+              <td v-if="boot.is_manager"><Checkbox :model-value="selected.includes(row.name)" :disabled="loading" :aria-label="`Select ${row.lead_name}`" @update:model-value="checked => select(row.name, checked)" /></td>
               <td><RouterLink :to="{ name: 'lead', params: { id: row.name } }" class="font-semibold hover:underline">{{ row.lead_name }}</RouterLink></td>
               <td v-for="key in shown" :key="key">
                 <Badge v-if="key === 'stage'" :label="stageLabels[row.uc_stage] || row.uc_stage || 'New'" :theme="tone(row.uc_stage)" />
@@ -290,25 +320,24 @@ function cell(row, field) {
       </div>
       <div v-else class="grid auto-cols-[minmax(13rem,1fr)] grid-flow-col gap-3 overflow-x-auto pb-3" aria-label="Admissions pipeline">
         <section v-for="stage in stages" :key="stage" class="min-h-52 rounded-8 border bg-surface-gray-1 p-2.5"
-          :class="dragTarget === stage ? 'border-blue-500' : 'border-outline-gray-2'"
+          :class="dragTarget === stage ? 'border-outline-blue-4' : 'border-outline-gray-2'"
           @dragover.prevent="dragTarget = stage" @drop.prevent="drop(stage)">
           <h2 class="flex min-h-8 items-center justify-between gap-2 px-1 pb-2 text-sm font-semibold">
             {{ stageLabels[stage] || stage }} <span class="text-xs tabular-nums text-ink-gray-6">{{ rows.filter(row => (row.uc_stage || 'New') === stage).length }}</span>
           </h2>
           <article v-for="row in rows.filter(item => (item.uc_stage || 'New') === stage)" :key="row.name" :draggable="!loading && !saving"
-            class="mb-2 grid gap-2 rounded-8 border border-outline-gray-2 bg-white p-3"
+            class="mb-2 grid gap-2 rounded-8 border border-outline-gray-2 bg-surface-base p-3"
             @dragstart="dragging = row.name; $event.dataTransfer.setData('text/plain', row.name); $event.dataTransfer.effectAllowed = 'move'"
             @dragend="dragging = ''; dragTarget = ''">
             <div class="flex items-start justify-between gap-1">
               <RouterLink :to="{ name: 'lead', params: { id: row.name } }" class="break-words text-sm font-semibold hover:underline">{{ row.lead_name }}</RouterLink>
-              <input v-if="boot.is_manager" type="checkbox" :checked="selected.includes(row.name)" :disabled="loading" :aria-label="`Select ${row.lead_name}`" @change="select(row.name, $event.target.checked)" />
+              <Checkbox v-if="boot.is_manager" :model-value="selected.includes(row.name)" :disabled="loading" :aria-label="`Select ${row.lead_name}`" @update:model-value="checked => select(row.name, checked)" />
             </div>
             <p class="break-words text-sm text-ink-gray-6">{{ row.uc_programme || 'Programme unset' }}</p>
             <p v-if="row.uc_priority === 'High'" class="text-xs font-medium">High priority</p>
-            <select :aria-label="`Move ${row.lead_name} to stage`" :disabled="saving || loading" class="w-full rounded border-outline-gray-2 text-xs"
-              @change="requestStage(row, $event.target.value); $event.target.value = ''">
-              <option value="">Move to stage</option><option v-for="target in stages.filter(item => item !== stage)" :key="target" :value="target">{{ stageLabels[target] || target }}</option>
-            </select>
+            <Select :aria-label="`Move ${row.lead_name} to stage`" :model-value="null" placeholder="Move to stage" size="sm"
+              :disabled="saving || loading" class="w-full" :options="stageOptions.filter(option => option.value !== stage)"
+              @update:model-value="target => requestStage(row, target)" />
           </article>
         </section>
       </div>
@@ -323,21 +352,22 @@ function cell(row, field) {
         <Alert v-if="error" :title="error" theme="red" role="alert" />
         <template v-if="modal === 'stage'">
           <p class="text-sm text-ink-gray-6">{{ stageChange?.row ? stageChange.row.lead_name : `${selected.length} selected enquiries` }}</p>
-          <select v-if="!stageChange?.row" v-model="stageChange.stage" :disabled="saving" required aria-label="Target stage" class="rounded border-outline-gray-2 text-sm"><option value="">Choose a stage</option><option v-for="stage in stages" :key="stage" :value="stage">{{ stageLabels[stage] || stage }}</option></select>
-          <label v-if="stageChange?.stage === 'Not interested'" class="grid gap-1 text-sm">Reason<select v-model="lostReason" required class="rounded border-outline-gray-2 text-sm"><option value="">Choose a reason</option><option v-for="reason in boot.lost_reasons" :key="reason">{{ reason }}</option></select></label>
+          <Select v-if="!stageChange?.row" v-model="stageChange.stage" :disabled="saving" label="Target stage" placeholder="Choose a stage" :options="stageOptions" required />
+          <Select v-if="stageChange?.stage === 'Not interested'" v-model="lostReason" label="Reason" placeholder="Choose a reason" :options="boot.lost_reasons" required />
         </template>
         <label v-if="modal === 'save'" class="grid gap-1 text-sm">View name<TextInput v-model="label" required maxlength="60" /></label>
-        <select v-if="modal === 'delete'" v-model="label" required aria-label="Saved view" class="rounded border-outline-gray-2 text-sm"><option v-for="view in saved" :key="view.label">{{ view.label }}</option></select>
+        <Select v-if="modal === 'delete'" v-model="label" label="Saved view" :options="saved.map(view => view.label)" required />
         <template v-if="modal === 'import'">
           <p class="text-sm">Use <code>first_name,programme,phone</code> headers. Optional columns are <code>last_name,email,city,cycle,source</code>. Up to 100 fictional enquiries.</p>
-          <input type="file" accept=".csv,text/csv" aria-label="Lead CSV file" @change="csvPreview = null; csvText = ''; $event.target.files[0]?.text().then(text => csvText = text)" />
+          <input ref="fileInput" type="file" class="hidden" accept=".csv,text/csv" @change="readCsv" />
+          <div class="flex flex-wrap items-center gap-2"><Button variant="outline" icon-left="lucide-upload" :disabled="saving" @click="fileInput?.click()">Choose CSV file</Button><span v-if="fileName" class="break-all text-sm text-ink-gray-6">{{ fileName }}</span></div>
           <div v-if="csvPreview" class="max-h-48 overflow-auto rounded border border-outline-gray-2">
             <div v-for="row in csvPreview" :key="row.row" class="border-b border-outline-gray-1 px-3 py-2 text-sm">{{ row.name }} <span v-if="row.duplicates">· {{ row.duplicates }} possible matches</span></div>
           </div>
         </template>
         <div class="flex justify-end gap-2 pt-2">
           <Button type="button" variant="outline" :disabled="saving" @click="modal = ''">Cancel</Button>
-          <Button type="submit" variant="solid" :loading="saving" :disabled="modal === 'import' && !csvText">
+          <Button type="submit" variant="solid" :loading="saving" :disabled="(modal === 'import' && !csvText) || (modal === 'stage' && (!stageChange?.stage || stageChange.stage === 'Not interested' && !lostReason)) || (modal === 'save' && !label.trim())">
             {{ modal === 'stage' ? 'Confirm stage' : modal === 'save' ? 'Save view' : modal === 'delete' ? 'Remove view' : csvPreview ? 'Confirm import' : 'Preview import' }}
           </Button>
         </div>

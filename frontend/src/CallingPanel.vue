@@ -26,10 +26,10 @@ const history = computed(() => detail.value.calls.items.filter(row => !missedOnl
       <Button variant="outline" size="sm" :aria-pressed="missedOnly" @click="missedOnly = !missedOnly">{{ missedOnly ? 'Show all calls' : 'Missed calls' }}</Button>
     </div>
     <p v-if="!history.length" class="dock-empty mt-2">{{ missedOnly ? 'No missed incoming calls.' : 'No calls logged for this applicant.' }}</p>
-    <button v-for="record in history" :key="record.id" class="dock-row w-full text-left hover:bg-surface-gray-1" @click="action('call', record)">
-      <Icon :name="record.direction === 'Incoming' ? 'lucide-phone-incoming' : 'lucide-phone-outgoing'" class="size-4 shrink-0 text-teal-700" />
+    <Button variant="ghost" v-for="record in history" :key="record.id" class="workspace-content-button dock-row !h-auto w-full !justify-start text-left" @click="action('call', record)">
+      <Icon :name="record.direction === 'Incoming' ? 'lucide-phone-incoming' : 'lucide-phone-outgoing'" class="size-4 shrink-0 text-ink-blue-5" />
       <span class="min-w-0 flex-1">{{ record.outcome || record.direction + ' call' }}<span class="block text-sm text-ink-gray-6">{{ date(record.creation, true) }} · {{ callDuration(record.duration) }}</span></span>
       <Badge :label="record.state === 'In Progress' ? 'Connected' : record.state" :theme="tone(record.state)" />
-    </button>
+    </Button>
   </section>
 </template>

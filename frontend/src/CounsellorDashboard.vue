@@ -29,15 +29,15 @@ let findRequest = 0
 let searchTimer
 
 const groups = [
-  ['today', 'Today’s follow-ups', 'calendar-clock'],
-  ['overdue', 'Overdue tasks', 'alarm-clock'],
-  ['whatsapp', 'Unread WhatsApp', 'message-circle'],
-  ['callbacks', 'Pending callbacks', 'phone-forwarded'],
-  ['assigned', 'Newly assigned leads', 'user-plus'],
-  ['missed', 'Missed calls', 'phone-missed'],
-  ['priority', 'High-priority enquiries', 'flag'],
-  ['appointments', 'Upcoming appointments', 'calendar-days'],
-  ['recent', 'Recently viewed leads', 'history'],
+  ['today', 'Today’s follow-ups', 'lucide-calendar-clock'],
+  ['overdue', 'Overdue tasks', 'lucide-alarm-clock'],
+  ['whatsapp', 'Unread WhatsApp', 'lucide-message-circle'],
+  ['callbacks', 'Pending callbacks', 'lucide-phone-forwarded'],
+  ['assigned', 'Newly assigned leads', 'lucide-user-plus'],
+  ['missed', 'Missed calls', 'lucide-phone-missed'],
+  ['priority', 'High-priority enquiries', 'lucide-flag'],
+  ['appointments', 'Upcoming appointments', 'lucide-calendar-days'],
+  ['recent', 'Recently viewed leads', 'lucide-history'],
 ]
 const metrics = [
   ['leads_reached', 'Leads reached'], ['calls', 'Calls placed'], ['messages', 'Messages sent'],
@@ -127,7 +127,7 @@ function create(row) {
     title: 'Create follow-up', message: row.lead_name, action: 'Create follow-up',
     fields: [
       { key: 'kind', label: 'Task type', type: 'select', options: kinds, value: row.panel === 'calling' ? 'Callback' : kinds[0], required: true },
-      { key: 'due', label: 'Due date and time (IST)', type: 'datetime-local', required: true },
+      { key: 'due', label: 'Due date and time (IST)', type: 'datetime', required: true },
       { key: 'priority', label: 'Priority', type: 'select', options: priorities, value: 'Medium', required: true },
       { key: 'notes', label: 'Notes', type: 'textarea' },
     ],
@@ -153,7 +153,7 @@ function reschedule(row) {
   dialog.value = {
     title: 'Reschedule task', message: row.lead_name, action: 'Save schedule',
     fields: [
-      { key: 'due', label: 'Due date and time (IST)', type: 'datetime-local', value: row.due?.replace(' ', 'T').slice(0, 16), required: true },
+      { key: 'due', label: 'Due date and time (IST)', type: 'datetime', value: row.due?.replace('T', ' ').slice(0, 19), required: true },
       { key: 'priority', label: 'Priority', type: 'select', options: priorities, value: row.priority || 'Medium', required: true },
       { key: 'notes', label: 'Notes', type: 'textarea', value: plain(row.notes) },
     ],
@@ -236,7 +236,7 @@ function taskPage(next) {
       <ul v-else class="counsellor-list">
         <li v-for="row in data.tasks" :key="row.task" class="counsellor-row">
           <div class="min-w-0">
-            <RouterLink class="counsellor-link" :to="{ name: 'task', params: { id: row.task } }">{{ row.kind }}</RouterLink>
+            <RouterLink class="counsellor-link !h-auto !whitespace-normal !px-0" :to="{ name: 'task', params: { id: row.task } }">{{ row.kind }}</RouterLink>
             <p class="text-sm text-ink-gray-6">{{ date(row.due || row.date, !!row.due) }} · {{ row.priority }}</p>
             <p v-if="row.notes" class="mt-1 whitespace-pre-wrap break-words text-sm">{{ plain(row.notes) }}</p>
           </div>
@@ -250,12 +250,12 @@ function taskPage(next) {
 
     <template v-else-if="data">
       <div v-if="!tasksOnly" class="counsellor-summary">
-        <button v-for="[key, label, icon] in groups" :key="key" type="button" class="counsellor-filter"
+        <Button variant="ghost" v-for="[key, label, icon] in groups" :key="key" type="button" class="workspace-content-button counsellor-filter"
           :aria-pressed="selected === key" @click="selected = key">
-          <Icon :name="`lucide-${icon}`" class="size-4" />
+          <Icon :name="icon" class="size-4" />
           <span>{{ label }}</span>
           <strong>{{ groupCount(key) }}</strong>
-        </button>
+        </Button>
       </div>
       <div class="counsellor-columns" :class="{ 'counsellor-columns--single': tasksOnly }">
         <div v-if="!tasksOnly" class="counsellor-section">
@@ -267,7 +267,7 @@ function taskPage(next) {
           <ol v-else class="counsellor-list">
             <li v-for="row in data.queue" :key="`${row.task || row.lead}:${row.rank}`" class="counsellor-row">
               <div class="min-w-0">
-                <button type="button" class="counsellor-link" @click="openLead(row)">{{ row.lead_name || row.lead }}</button>
+                <Button variant="ghost" type="button" class="counsellor-link !h-auto !whitespace-normal !px-0" @click="openLead(row)">{{ row.lead_name || row.lead }}</Button>
                 <p class="text-sm font-medium text-ink-gray-7">{{ row.reason }}</p>
                 <p class="text-sm text-ink-gray-6">{{ [row.programme, row.when && date(row.when, true)].filter(Boolean).join(' · ') }}</p>
               </div>
@@ -289,7 +289,7 @@ function taskPage(next) {
           <ul v-else class="counsellor-list">
             <li v-for="row in section.items" :key="row.task || row.lead" class="counsellor-row">
               <div class="min-w-0">
-                <button class="counsellor-link" type="button" @click="openLead(row)">{{ row.lead_name || row.lead }}</button>
+                <Button variant="ghost" class="counsellor-link !h-auto !whitespace-normal !px-0" type="button" @click="openLead(row)">{{ row.lead_name || row.lead }}</Button>
                 <p class="text-sm text-ink-gray-6">{{ [row.kind || row.programme, row.when && date(row.when, true)].filter(Boolean).join(' · ') }}</p>
                 <p v-if="row.notes" class="mt-1 whitespace-pre-wrap break-words text-sm text-ink-gray-7">{{ plain(row.notes) }}</p>
               </div>
@@ -335,11 +335,11 @@ function taskPage(next) {
         <p v-else-if="!applicants.length" class="text-sm text-ink-gray-6">No applicants found.</p>
         <ul v-else class="max-h-64 overflow-auto">
           <li v-for="row in applicants" :key="row.name">
-            <button type="button" class="flex w-full flex-wrap items-center justify-between gap-2 border-b border-outline-gray-2 px-2 py-3 text-left hover:bg-surface-gray-2"
+            <Button variant="ghost" type="button" class="workspace-content-button !h-auto w-full flex-wrap items-center !justify-between gap-2 border-b border-outline-gray-2 px-2 py-3 text-left"
               @click="create({ lead: row.name, lead_name: row.lead_name })">
               <span class="font-medium">{{ row.lead_name || row.name }}</span>
               <span class="text-sm text-ink-gray-6">{{ row.uc_programme }}</span>
-            </button>
+            </Button>
           </li>
         </ul>
       </div>
@@ -352,18 +352,18 @@ function taskPage(next) {
 .counsellor-work { display: grid; gap: 1.25rem; }
 .counsellor-work--embedded { gap: .75rem; }
 .counsellor-summary { display: grid; gap: .45rem; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
-.counsellor-filter { display: flex; align-items: center; gap: .55rem; min-height: 2.65rem; padding: .45rem .65rem; text-align: left; border: 1px solid var(--outline-gray-2, #e0e2e5); border-radius: 6px; }
+.counsellor-filter { @apply !h-auto min-h-10 !justify-start gap-2 rounded-6 border border-outline-gray-2 px-2.5 py-2 text-left; }
 .counsellor-filter strong { margin-left: auto; }
-.counsellor-filter[aria-pressed="true"] { border-color: #7e9bca; background: #edf4fe; color: #183a66; }
+.counsellor-filter[aria-pressed="true"] { @apply border-outline-blue-3 bg-surface-blue-2 text-ink-blue-5; }
 .counsellor-columns { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; }
 .counsellor-columns--single { grid-template-columns: minmax(0, 1fr); }
-.counsellor-section { display: grid; gap: .8rem; min-width: 0; padding: 1rem; border: 1px solid var(--outline-gray-2, #e0e2e5); border-radius: 8px; }
-.counsellor-list > li { border-top: 1px solid var(--outline-gray-2, #e0e2e5); }
+.counsellor-section { display: grid; gap: .8rem; min-width: 0; padding: 1rem; border: 1px solid var(--outline-gray-2); border-radius: 8px; }
+.counsellor-list > li { border-top: 1px solid var(--outline-gray-2); }
 .counsellor-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .55rem .75rem; padding: .7rem 0; }
 .counsellor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
 .counsellor-link { text-align: left; font-weight: 600; overflow-wrap: anywhere; }
 .counsellor-link:hover, .counsellor-link:focus-visible { text-decoration: underline; }
 .counsellor-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .7rem; }
-.counsellor-metrics > div { border-top: 1px solid var(--outline-gray-2, #e0e2e5); padding-top: .65rem; }
+.counsellor-metrics > div { border-top: 1px solid var(--outline-gray-2); padding-top: .65rem; }
 @media (max-width: 950px) { .counsellor-columns { grid-template-columns: minmax(0, 1fr); } }
 </style>

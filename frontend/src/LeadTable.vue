@@ -1,5 +1,5 @@
 <script setup>
-import { Avatar, Badge, Button } from 'frappe-ui'
+import { Avatar, Badge, Button, Checkbox } from 'frappe-ui'
 import { date, tone } from './api'
 
 defineProps({ rows: Array, user: String, selectable: Boolean, selected: { type: Array, default: () => [] } })
@@ -10,7 +10,7 @@ const openLead = name => { location.hash = `/lead/${name}` }
 <template>
   <div class="space-y-0 divide-y divide-outline-gray-1 md:hidden">
     <div v-for="row in rows" :key="row.name" class="flex items-start gap-3 px-3 py-3" :class="{ 'bg-surface-gray-1': selected.includes(row.name) }">
-      <input v-if="selectable" type="checkbox" class="mt-1 size-4" :aria-label="`Select ${row.lead_name}`" :checked="selected.includes(row.name)" @change="emit('select', row.name, $event.target.checked)" />
+      <Checkbox v-if="selectable" class="mt-1 size-4" :aria-label="`Select ${row.lead_name}`" :model-value="selected.includes(row.name)" @update:model-value="checked => emit('select', row.name, checked)" />
       <a :href="`#/lead/${row.name}`" class="flex min-w-0 flex-1 items-start gap-3">
       <Avatar :label="row.lead_name" size="sm" />
       <span class="min-w-0 flex-1">
@@ -30,7 +30,7 @@ const openLead = name => { location.hash = `/lead/${name}` }
       </thead>
       <tbody>
         <tr v-for="row in rows" :key="row.name" :class="{ 'bg-surface-gray-1': selected.includes(row.name) }">
-          <td v-if="selectable"><input type="checkbox" class="size-4" :aria-label="`Select ${row.lead_name}`" :checked="selected.includes(row.name)" @change="emit('select', row.name, $event.target.checked)" /></td>
+          <td v-if="selectable"><Checkbox class="size-4" :aria-label="`Select ${row.lead_name}`" :model-value="selected.includes(row.name)" @update:model-value="checked => emit('select', row.name, checked)" /></td>
           <td>
             <a :href="`#/lead/${row.name}`" class="inline-flex min-w-44 items-center gap-3">
               <Avatar :label="row.lead_name" size="sm" />
