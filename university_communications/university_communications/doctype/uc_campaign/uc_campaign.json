@@ -7,16 +7,26 @@
   "field_order": [
     "campaign_key",
     "title",
+    "purpose",
+    "channel",
     "template",
     "template_hash",
+    "snapshot_template",
     "state",
     "audience_json",
+    "audience_filters",
     "audience_snapshot_hash",
     "eligible_count",
     "excluded_count",
+    "scheduled_at",
+    "review_requested_at",
     "created_by",
+    "prepared_by",
     "approved_by",
-    "approved_at"
+    "approved_at",
+    "queued_at",
+    "completed_at",
+    "review_reason"
   ],
   "fields": [
     {
@@ -33,6 +43,17 @@
       "reqd": 1
     },
     {
+      "fieldname": "purpose",
+      "label": "Purpose",
+      "fieldtype": "Small Text"
+    },
+    {
+      "fieldname": "channel",
+      "label": "Channel",
+      "fieldtype": "Select",
+      "options": "WhatsApp\nSMS"
+    },
+    {
       "fieldname": "template",
       "label": "Template",
       "fieldtype": "Link",
@@ -45,15 +66,26 @@
       "fieldtype": "Data"
     },
     {
+      "fieldname": "snapshot_template",
+      "label": "Snapshot Template",
+      "fieldtype": "JSON"
+    },
+    {
       "fieldname": "state",
       "label": "State",
       "fieldtype": "Select",
-      "options": "Draft\nPreview\nApproved\nQueued\nStopped",
-      "default": "Draft"
+      "options": "Draft\nPreview\nApproved\nRejected\nQueued\nStopped",
+      "default": "Draft",
+      "search_index": 1
     },
     {
       "fieldname": "audience_json",
       "label": "Audience Json",
+      "fieldtype": "JSON"
+    },
+    {
+      "fieldname": "audience_filters",
+      "label": "Audience Filters",
       "fieldtype": "JSON"
     },
     {
@@ -72,8 +104,24 @@
       "fieldtype": "Int"
     },
     {
+      "fieldname": "scheduled_at",
+      "label": "Scheduled At",
+      "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "review_requested_at",
+      "label": "Review Requested At",
+      "fieldtype": "Datetime"
+    },
+    {
       "fieldname": "created_by",
       "label": "Created By",
+      "fieldtype": "Link",
+      "options": "User"
+    },
+    {
+      "fieldname": "prepared_by",
+      "label": "Prepared By",
       "fieldtype": "Link",
       "options": "User"
     },
@@ -87,6 +135,21 @@
       "fieldname": "approved_at",
       "label": "Approved At",
       "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "queued_at",
+      "label": "Queued At",
+      "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "completed_at",
+      "label": "Completed At",
+      "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "review_reason",
+      "label": "Review Reason",
+      "fieldtype": "Small Text"
     }
   ],
   "permissions": [

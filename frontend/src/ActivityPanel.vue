@@ -118,7 +118,7 @@ function linkLabel(row) {
             <p v-if="row.content" class="mt-1 whitespace-pre-wrap break-words text-sm">{{ ['Note', 'Task', 'Call'].includes(row.kind) ? plain(row.content) : row.content }}</p>
             <div class="mt-1 flex flex-wrap items-center gap-1">
               <Badge v-if="row.outcome" :label="row.outcome" />
-              <a v-if="row.kind === 'Campaign'" href="#/campaigns" class="text-xs text-teal-800 underline">{{ linkLabel(row) }}</a>
+              <RouterLink v-if="row.kind === 'Campaign'" :to="row.document ? { name: 'campaign', params: { id: row.document } } : { name: 'campaigns' }" class="text-xs text-teal-800 underline">{{ linkLabel(row) }}</RouterLink>
               <Button v-else size="sm" variant="ghost" @click="follow(row)">{{ linkLabel(row) }}</Button>
             </div>
           </div>

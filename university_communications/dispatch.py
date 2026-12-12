@@ -7,27 +7,31 @@ from university_communications.exotel import request_for
 from university_communications.knowledge import share_version, shareable_resource
 from university_communications.policy import eligibility, template_fingerprint
 from university_communications.providers import get_provider, meta_request
+from university_communications.notifications import lead_changed, notify
 
 
 def dispatch_intent(name):
     doc = frappe.get_doc("UC Outbox", name)
+    if doc.campaign:
+        lock("UC Campaign", doc.campaign)
     # Consistent endpoint -> intent lock order with consent and command creation.
     lock("UC Endpoint", doc.endpoint)
-    lock("UC Outbox", name)
-    doc.reload()
+    doc = frappe.get_doc("UC Outbox", name, for_update=True)
     if doc.state != "Queued":
         return doc.state
     tpl = frappe.get_doc("UC Template", doc.template) if doc.template else None
     error = eligibility(doc.endpoint, actor=doc.requested_by, template=tpl, operation=doc.operation, expires_at=doc.expires_at)
     if tpl and template_fingerprint(tpl) != doc.template_hash:
         error = "The template revision changed after this request was queued."
-    if doc.campaign and frappe.db.get_value("UC Campaign", doc.campaign, "state") != "Queued":
-        error = "This campaign is no longer active."
+    if doc.campaign:
+        from university_communications.campaigns import delivery_error
+
+        error = delivery_error(doc, tpl) or error
     if not error and doc.reference_resource:
         resource = shareable_resource(doc.reference_resource, for_update=True)
         if not resource or share_version(resource) != doc.reference_version:
             error = "The reference was changed or withdrawn after this message was queued."
-    variables = parse(doc.variables_json) or {}
+    variables = {} if error else (parse(doc.variables_json) or {})
     attachment_info = variables.get("attachment") if doc.channel == "WhatsApp" else None
     attachment_data = None
     if not error and attachment_info:
@@ -40,6 +44,7 @@ def dispatch_intent(name):
             error = "The attachment is unavailable."
     if error:
         frappe.db.set_value("UC Outbox", name, {"state": "Suppressed", "reason": error})
+        lead_changed(doc.lead, "communication", doc.requested_by)
         return "Suppressed"
     account = frappe.get_doc("UC Provider Account", doc.provider_account)
     try:
@@ -90,6 +95,10 @@ def dispatch_intent(name):
         }).insert(ignore_permissions=True)
     if state == "Accepted":
         frappe.enqueue("university_communications.events.emit_dummy_receipt", name=name, queue="short", enqueue_after_commit=True)
+    if state in {"Failed", "Unknown"}:
+        notify("Communication failed" if state == "Failed" else "Communication needs reconciliation",
+               "CRM Lead", doc.lead, [doc.requested_by], source=name)
+    lead_changed(doc.lead, "communication", doc.requested_by)
     return state
 
 

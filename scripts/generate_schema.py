@@ -55,8 +55,16 @@ make("UC Outbox", [unique("idempotency_key"), field("payload_hash", reqd=1), lea
 make("UC Dispatch Attempt", [unique("attempt_key"), lead(), link("outbox", "UC Outbox", reqd=1), account(), field("attempt_number", "Int", reqd=1), dt("started_at"), dt("completed_at"), field("request_fingerprint"), field("provider_object_id"), field("outcome"), text("reason")], immutable=True)
 make("UC Provider Event", [unique("event_key"), lead(), link("outbox", "UC Outbox"), account(), channel(), field("event_type", "Select", "Status\nIncoming", reqd=1), field("normalized_status"), field("content", "Text"), field("provider_object_id"), field("payload_hash", reqd=1), dt("occurred_at"), field("processing_state", "Select", "Processed\nQuarantined", default="Processed"), text("processing_error")], immutable=True)
 make("UC Recording Asset", [lead(), link("crm_call_log", "CRM Call Log", reqd=1), account(), field("state", "Select", "Not requested\nPending\nReady\nAbsent\nDeleted", default="Absent"), text("reason")])
-make("UC Campaign", [unique("campaign_key"), field("title", reqd=1), link("template", "UC Template", reqd=1), field("template_hash"), field("state", "Select", "Draft\nPreview\nApproved\nQueued\nStopped", default="Draft"), field("audience_json", "JSON"), field("audience_snapshot_hash"), field("eligible_count", "Int"), field("excluded_count", "Int"), link("created_by", "User"), link("approved_by", "User"), dt("approved_at")], manager=True, title="title")
-make("UC Campaign Recipient", [unique("recipient_key"), link("campaign", "UC Campaign", reqd=1), lead(), link("endpoint", "UC Endpoint"), field("eligibility_state", "Select", "Eligible\nSuppressed\nInvalid", reqd=1), text("decision_reason"), link("outbox", "UC Outbox")], manager=True)
+make("UC Campaign", [unique("campaign_key"), field("title", reqd=1), text("purpose"), field("channel", "Select", "WhatsApp\nSMS"),
+    link("template", "UC Template", reqd=1), field("template_hash"), field("snapshot_template", "JSON"),
+    field("state", "Select", "Draft\nPreview\nApproved\nRejected\nQueued\nStopped", default="Draft", search_index=1),
+    field("audience_json", "JSON"), field("audience_filters", "JSON"), field("audience_snapshot_hash"),
+    field("eligible_count", "Int"), field("excluded_count", "Int"), dt("scheduled_at"), dt("review_requested_at"),
+    link("created_by", "User"), link("prepared_by", "User"), link("approved_by", "User"), dt("approved_at"), dt("queued_at"),
+    dt("completed_at"), text("review_reason")], manager=True, title="title")
+make("UC Campaign Recipient", [unique("recipient_key"), link("campaign", "UC Campaign", reqd=1), lead(), link("endpoint", "UC Endpoint"),
+    field("eligibility_state", "Select", "Eligible\nSuppressed\nInvalid", reqd=1), text("decision_reason"), field("endpoint_fingerprint"),
+    field("rendered_message", "Text"), field("sms_segments", "Int"), text("execution_reason"), link("outbox", "UC Outbox")], manager=True)
 make("UC Access Audit", [unique("audit_key"), link("lead", "CRM Lead", search_index=1), link("actor", "User", reqd=1), field("action", reqd=1), field("target_name"), dt("occurred_at"), text("reason"), link("subject_user", "User"), field("before_value"), field("after_value")], immutable=True)
 make("UC Performance Review", [
     link("counsellor", "User", reqd=1, search_index=1), link("reviewed_by", "User", reqd=1),

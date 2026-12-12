@@ -9,7 +9,11 @@ before_install = "university_communications.install.create_roles"
 after_install = "university_communications.install.after_install"
 after_migrate = "university_communications.install.after_migrate"
 website_route_rules = [{"from_route": "/admissions/<path:app_path>", "to_route": "admissions"}]
-scheduler_events = {"cron": {"* * * * *": ["university_communications.dispatch.sweep"]}}
+scheduler_events = {"cron": {"* * * * *": [
+    "university_communications.dispatch.sweep",
+    "university_communications.campaigns.sweep_scheduled",
+    "university_communications.notifications.sweep_reminders",
+]}}
 override_whitelisted_methods = {
     path: "university_communications.native.blocked_transport" for path in (
         "crm.integrations.exotel.handler.make_a_call",
@@ -27,7 +31,10 @@ doc_events = {
         "validate": "university_communications.permissions.validate_lead",
         "on_update": "university_communications.performance.track_lead",
     },
-    "ToDo": {"before_save": "university_communications.performance.track_follow_up"},
+    "ToDo": {
+        "before_save": "university_communications.performance.track_follow_up",
+        "on_update": "university_communications.notifications.task_changed",
+    },
 }
 
 permission_query_conditions = {

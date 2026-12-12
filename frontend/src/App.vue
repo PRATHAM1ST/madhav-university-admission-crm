@@ -12,6 +12,7 @@ import CounsellorDashboard from './CounsellorDashboard.vue'
 import CallConsole from './CallConsole.vue'
 import CallHistory from './CallHistory.vue'
 import DistributionDialog from './DistributionDialog.vue'
+import CampaignsPage from './CampaignsPage.vue'
 import PerformanceView from './PerformanceView.vue'
 import ManagerDashboard from './ManagerDashboard.vue'
 import ReferencePanel from './ReferencePanel.vue'
@@ -19,7 +20,7 @@ import WorkspaceDialog from './WorkspaceDialog.vue'
 import ConversationsPage from './ConversationsPage.vue'
 import ProvidersPage from './ProvidersPage.vue'
 import WorkflowPage from './WorkflowPage.vue'
-import { call, tone } from './api'
+import { call } from './api'
 
 import { navigation } from './router'
 
@@ -46,6 +47,7 @@ const activeVoice = ref(null)
 const presentedInbound = new Set()
 const performanceRevision = ref(0)
 const analyticsRevision = ref(0)
+const campaignRevision = ref(0)
 const referenceRevision = ref(0)
 const referenceLead = ref('')
 const availableNav = computed(() => navigation
@@ -95,7 +97,8 @@ function route() {
   page.value = ['lead', 'task'].includes(requestedPage) && id ? requestedPage
     : availableNav.value.some(x => x[0] === requestedPage) ? requestedPage : 'leads'
   leadId.value = page.value === 'lead' ? id : ''
-  if (page.value === 'lead' && previousPage === 'lead' && previousLead === leadId.value) return
+  if ((page.value === 'lead' && previousPage === 'lead' && previousLead === leadId.value)
+    || (page.value === 'campaigns' && previousPage === 'campaigns')) return
   offset.value = 0
   data.value = null
   distribution.value = null
@@ -134,7 +137,10 @@ async function load({ quiet = false } = {}) {
     else if (page.value === 'performance') performanceRevision.value++
     else if (page.value === 'analytics') analyticsRevision.value++
     else if (page.value === 'reference') referenceRevision.value++
-    else if (page.value === 'campaigns') result = await read('campaigns.list_campaigns')
+    else if (page.value === 'campaigns') {
+      result = await read('campaigns.list_campaigns')
+      if (pageRequest === request) campaignRevision.value++
+    }
     else if (page.value === 'providers') result = await read('provider_health')
     if (pageRequest === request) {
       data.value = result
@@ -391,31 +397,6 @@ async function simpleAction(method, args, message) {
   try { await mutate(method, args, message) } catch (err) { notify(err.message, 'red') }
 }
 
-async function newCampaign() {
-  try {
-    const result = await call('list_leads')
-    openDialog('New campaign', 'Choose up to 50 recent enquiries. A different manager must approve the preview.', [
-      { key: 'title', label: 'Campaign title', required: true },
-      { key: 'template', label: 'Approved template', type: 'select', required: true, options: boot.value.templates.map(x => ({ label: `${x.title} · ${x.channel}`, value: x.name })) },
-      { key: 'leads', label: 'Audience', type: 'checklist', required: true, options: result.items.map(x => ({ label: `${x.lead_name} · ${x.uc_programme}`, value: x.name })) },
-    ], 'Save draft', values => mutate('campaigns.save_campaign', values, 'Campaign draft saved'))
-  } catch (err) { notify(err.message, 'red') }
-}
-
-async function previewCampaign(row) {
-  try {
-    const preview = await call('campaigns.preview_campaign', { name: row.name }, true)
-    const canApprove = row.created_by !== boot.value.user && !!preview.eligible_count
-    await load({ quiet: true })
-    modal.value = {
-      title: 'Campaign preview', preview,
-      message: `${preview.eligible_count} eligible · ${preview.excluded_count} excluded. ${canApprove ? 'Review this audience before approving.' : 'Approval requires eligible recipients and a manager other than the author.'}`,
-      action: 'Approve audience',
-      submit: canApprove ? () => mutate('campaigns.approve_campaign', { name: row.name, snapshot_hash: preview.snapshot_hash }, 'Campaign approved') : null,
-    }
-  } catch (err) { notify(err.message, 'red') }
-}
-
 async function signOut() {
   await fetch('/api/method/logout', { method: 'POST', headers: { 'X-Frappe-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content } })
   location.href = '/login?redirect-to=/admissions'
@@ -482,11 +463,9 @@ async function signOut() {
           </div>
           <CallHistory v-else-if="page === 'calls' && data" :items="data.items" :manager="boot.is_manager" @open="openCall" @inbound="inboundCall" />
           <ConversationsPage v-else-if="page === 'conversations' && data" :data="data" />
-          <div v-else-if="page === 'campaigns' && data" class="mx-auto flex max-w-screen-xl flex-col gap-5">
-            <header class="flex flex-wrap justify-between gap-3"><div><h1 class="text-2xl font-semibold">Campaigns</h1><p class="mt-1.5 text-ink-gray-6">Preview eligible recipients and approve a simulated send.</p></div><Button variant="solid" icon-left="lucide-plus" @click="newCampaign">New campaign</Button></header>
-            <div v-if="data.length" class="grid gap-4 lg:grid-cols-2"><section v-for="row in data" :key="row.name" class="flex flex-col gap-4 rounded-8 border border-outline-gray-2 p-4"><div class="flex items-start justify-between gap-2"><div><h2 class="text-lg font-semibold">{{ row.title }}</h2><p class="mt-1 text-sm text-ink-gray-6">{{ boot.templates.find(t => t.name === row.template)?.title || 'Message template' }}</p></div><Badge :label="row.state" :theme="tone(row.state)" /></div><div class="text-ink-gray-6">{{ row.eligible_count }} eligible · {{ row.excluded_count }} excluded</div><div class="flex flex-wrap gap-2"><Button v-if="['Draft', 'Preview'].includes(row.state)" variant="outline" @click="previewCampaign(row)">Preview audience</Button><Button v-if="row.state === 'Approved'" variant="solid" @click="simpleAction('campaigns.dispatch_campaign', { name: row.name }, 'Campaign queued')">Queue simulation</Button><Button v-if="['Approved', 'Queued'].includes(row.state)" variant="outline" theme="red" @click="simpleAction('campaigns.stop_campaign', { name: row.name }, 'Campaign stopped')">Stop campaign</Button></div></section></div>
-            <p v-else class="rounded-8 border border-outline-gray-2 p-8 text-center text-ink-gray-6">Create a draft to preview your first campaign.</p>
-          </div>
+          <CampaignsPage v-else-if="page === 'campaigns' && data" :campaign-id="currentRoute.params.id" :rows="data" :boot="boot"
+            :refresh-key="campaignRevision" @open="id => go(id ? { name: 'campaign', params: { id } } : { name: 'campaigns' })"
+            @refresh="load({ quiet: true })" />
           <ProvidersPage v-else-if="page === 'providers' && data" :data="data" @toggle="item => simpleAction('set_provider_enabled', { name: item.name, enabled: Number(!item.enabled) }, item.enabled ? 'Provider paused' : 'Provider enabled')" />
           <WorkflowPage v-else-if="page === 'workflow'" />
         </main>
