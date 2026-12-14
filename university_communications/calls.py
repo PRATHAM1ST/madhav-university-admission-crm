@@ -323,7 +323,7 @@ def sample_audio():
     return data.getvalue()
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["GET"])
 def recording(name):
     call = permitted_log(name)
     if not frappe.db.exists("UC Recording Asset", {"crm_call_log": call.name, "state": "Ready"}):

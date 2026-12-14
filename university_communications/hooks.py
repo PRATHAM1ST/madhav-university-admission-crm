@@ -12,6 +12,7 @@ website_route_rules = [{"from_route": "/admissions/<path:app_path>", "to_route":
 override_doctype_class = {
     "CRM Lead": "university_communications.assignments.AdmissionsCRMLead",
     "WhatsApp Account": "university_communications.whatsapp_account.AdmissionsWhatsAppAccount",
+    "File": "university_communications.private_files.AdmissionsFile",
 }
 scheduler_events = {"cron": {"* * * * *": [
     "university_communications.dispatch.sweep",
@@ -56,6 +57,7 @@ permission_query_conditions = {
     )},
 }
 has_permission = {
+    "File": "university_communications.private_files.lead_file_permission",
     "ToDo": "university_communications.permissions.todo_permission",
     "CRM Lead": "university_communications.permissions.lead_permission",
     "CRM Call Log": "university_communications.permissions.call_permission",

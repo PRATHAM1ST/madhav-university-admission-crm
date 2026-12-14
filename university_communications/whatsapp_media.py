@@ -62,7 +62,7 @@ def attach(lead, filename, content):
     return {"file": doc.name, **details}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["GET"])
 def download(intent):
     message = frappe.get_doc("UC Outbox", intent)
     require_lead(message.lead)

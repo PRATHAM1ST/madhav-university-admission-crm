@@ -118,6 +118,19 @@ class TestCommunications(FrappeTestCase):
         self.assertNotIn("content", detail)
         self.assertNotIn("variables_json", detail)
 
+    def test_private_lead_attachment_follows_reassignment(self):
+        self.incoming(self.lead, "Please share the sample image.")
+        attachment = whatsapp_media.attach(self.lead, self.prefix + ".png", "iVBORw0KGgo=")
+        file = frappe.get_doc("File", attachment["file"])
+        self.assertTrue(file.is_downloadable())
+        frappe.set_user(self.users[2])
+        api.update_lead(self.lead, assigned_to=self.users[1])
+        frappe.set_user(self.users[0])
+        self.assertFalse(file.is_downloadable())
+        self.assertFalse(file.has_permission("read"))
+        frappe.set_user(self.users[1])
+        self.assertTrue(file.is_downloadable())
+
     def test_whatsapp_signed_inbound_and_quoted_reply_are_lead_scoped(self):
         with self.assertRaises(frappe.PermissionError):
             api.simulate_incoming(self.lead, "Fictional test reply")
