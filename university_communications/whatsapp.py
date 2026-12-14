@@ -7,6 +7,7 @@ from frappe.defaults import get_user_default, set_user_default
 from frappe.utils import get_datetime
 
 from university_communications.api import checked_text
+from university_communications.demo import require_simulation
 from university_communications.permissions import require_lead, require_manager
 from university_communications.policy import audit
 from university_communications.providers import META_TOKEN, TEMPLATE_PATH, get_provider, meta_template_fixture
@@ -53,6 +54,7 @@ def template_definition(doc):
 @frappe.whitelist(methods=["POST"])
 def review_template(name, decision="Submit"):
     require_manager()
+    require_simulation()
     if decision not in ("Submit", "Approved", "Rejected"):
         frappe.throw("Choose a simulated review result.")
     doc = frappe.get_doc("UC Template", name, for_update=True)

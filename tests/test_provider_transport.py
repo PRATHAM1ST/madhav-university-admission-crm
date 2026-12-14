@@ -1,9 +1,10 @@
 from dataclasses import replace
+import json
 from types import SimpleNamespace
 import unittest
 
 from university_communications.exotel import request_for
-from university_communications.providers import get_provider, meta_request
+from university_communications.providers import get_provider, meta_envelope, meta_request, meta_signature
 
 
 class MockTransportTests(unittest.TestCase):
@@ -33,6 +34,20 @@ class MockTransportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             provider.verify_receipt(payload, token, "other-call", "intent")
         self.assertEqual(provider.verify_receipt(payload, token, result.provider_object_id, "intent"), "In Progress")
+
+    def test_status_fixtures_check_sender_shape_and_required_ids(self):
+        provider = self.provider("WhatsApp")
+        body, signature = provider.receipt("wamid.demo", "intent", "Read", recipient="+919000000001")
+        self.assertEqual(provider.verify_receipt(body, signature, "wamid.demo", "intent", recipient="+919000000001"), "Read")
+        with self.assertRaises(ValueError):
+            provider.verify_receipt(body, signature, "wamid.demo", "intent", recipient="+919000000002")
+        with self.assertRaises(ValueError):
+            provider.verify_receipt(body, signature, None, "intent")
+        with self.assertRaises(ValueError):
+            provider.verify_receipt(body, "é", "wamid.demo", "intent")
+        malformed = json.dumps(meta_envelope(statuses=[{"id": "wamid.demo"}])).encode()
+        with self.assertRaises(ValueError):
+            provider.verify_receipt(malformed, meta_signature(malformed), "wamid.demo", "intent")
 
     def test_only_reserved_mock_origins_are_accepted(self):
         with self.assertRaises(ValueError):

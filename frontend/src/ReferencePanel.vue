@@ -165,15 +165,6 @@ function sendTemplate() {
     'Approved template queued. A reply will open the window for the resource.'))
 }
 
-function simulateReply() {
-  return action(async () => {
-    await call('simulate_incoming', { lead: props.leadId, content: 'Thanks! Please share the details here.' }, true)
-    await load()
-    notice.value = 'Simulated reply saved.'
-    emit('queued')
-  })
-}
-
 function setInterest() {
   return action(async () => {
     await call('knowledge.set_interest', { lead: props.leadId, programme: programme.value }, true)
@@ -361,7 +352,6 @@ function editResource(row) {
                       <label class="grid gap-1.5 text-sm font-medium">Approved template<Select v-model="template" :options="templateOptions" /></label>
                       <div class="flex flex-wrap gap-2">
                         <Button variant="outline" size="sm" :disabled="!template" :loading="busy" @click="sendTemplate">Simulate template send</Button>
-                        <Button variant="ghost" size="sm" :disabled="busy" @click="simulateReply">Simulate applicant reply</Button>
                       </div>
                     </div>
                     <Button class="w-fit" variant="ghost" size="sm" icon-left="lucide-refresh-cw" :loading="loading" @click="load">Refresh WhatsApp status</Button>

@@ -6,6 +6,7 @@ from string import Formatter
 import uuid
 import frappe
 from frappe.utils import cint, get_datetime, now_datetime
+from university_communications.demo import require_simulation, simulation_enabled
 from university_communications.domain import CHANNELS, LOST_REASONS, SCENARIOS, STAGES, VOICE_SCENARIOS, fingerprint, normalize_phone, render_template, sms_segments
 from university_communications.native import provider_tools
 from university_communications.permissions import require_staff, require_manager, require_lead, is_manager
@@ -47,7 +48,7 @@ def render_for_lead(template, lead):
 @frappe.whitelist()
 def bootstrap():
     require_staff()
-    return {"user": frappe.session.user, "full_name": frappe.db.get_value("User", frappe.session.user, "full_name"), "is_manager": is_manager(), "mode": "Dummy", "stages": STAGES, "lost_reasons": LOST_REASONS, "can_export": is_manager() and frappe.has_permission("CRM Lead", "export"), "site_timezone": frappe.db.get_single_value("System Settings", "time_zone"), "site": frappe.local.site, "realtime_port": cint(frappe.conf.get("uc_realtime_port")), "templates": approved_templates(), "provider_tools": provider_tools(), "programmes": sorted({x.uc_programme for x in frappe.get_list("CRM Lead", fields=["uc_programme"], limit_page_length=1000) if x.uc_programme})}
+    return {"user": frappe.session.user, "full_name": frappe.db.get_value("User", frappe.session.user, "full_name"), "is_manager": is_manager(), "mode": "Dummy" if simulation_enabled() else "Disabled", "stages": STAGES, "lost_reasons": LOST_REASONS, "can_export": is_manager() and frappe.has_permission("CRM Lead", "export"), "site_timezone": frappe.db.get_single_value("System Settings", "time_zone"), "site": frappe.local.site, "realtime_port": cint(frappe.conf.get("uc_realtime_port")), "templates": approved_templates(), "provider_tools": provider_tools(), "programmes": sorted({x.uc_programme for x in frappe.get_list("CRM Lead", fields=["uc_programme"], limit_page_length=1000) if x.uc_programme})}
 
 
 @frappe.whitelist()
@@ -351,10 +352,27 @@ def cancel_intent(name):
 
 @frappe.whitelist(methods=["POST"])
 def simulate_receipt(name, status, event_key=None):
-    from university_communications.events import apply_receipt
-    doc = frappe.get_doc("UC Outbox", name)
+    from university_communications.events import apply_dummy_status, apply_receipt
+
+    require_manager()
+    require_simulation()
+    doc = frappe.get_doc("UC Outbox", name, for_update=True)
     require_lead(doc.lead, write=True)
-    return apply_receipt(name, status, event_key or str(uuid.uuid4()))
+    status = checked_text(status, "Callback status", 24)
+    key = checked_text(event_key, "Callback identity", 100, required=False)
+    if doc.provider_object_id:
+        try:
+            return apply_dummy_status(doc, status, event_key=key or None)
+        except (KeyError, StopIteration, ValueError):
+            frappe.throw("Choose a supported status for this provider callback.")
+    # Ambiguous submissions have no provider ID to authenticate. Manager
+    # reconciliation records a decision on the existing intent without resending.
+    if status not in ("Failed", "Completed" if doc.channel == "Voice" else "Delivered"):
+        frappe.throw("A provider callback requires an accepted request with a provider ID.")
+    result = apply_receipt(name, status, key or name, reconciliation=True)
+    if not result["duplicate"]:
+        audit("Communication reconciled", lead=doc.lead, target=name, reason=status)
+    return result
 
 
 @frappe.whitelist(methods=["POST"])
@@ -362,17 +380,22 @@ def simulate_incoming(lead, content, event_key=None):
     from university_communications.notifications import lead_changed, lead_owner, notify
     from university_communications.providers import meta_envelope, meta_signature, read_meta_event
 
+    require_manager()
+    require_simulation()
     require_lead(lead, write=True)
     endpoint = endpoint_for(lead, "WhatsApp")
     if not endpoint:
         frappe.throw("A verified WhatsApp recipient is required.")
-    ep = frappe.get_doc("UC Endpoint", endpoint)
-    if frappe.db.get_value("UC Provider Account", ep.provider_account, "provider") != "Dummy":
-        frappe.throw("Simulation is only available for dummy providers.")
-    lock("UC Endpoint", endpoint)
+    ep = frappe.get_doc("UC Endpoint", endpoint, for_update=True)
+    if ep.mapping_status != "Verified":
+        frappe.throw("A verified WhatsApp recipient is required.")
+    account = frappe.get_doc("UC Provider Account", ep.provider_account)
+    if not account.enabled or account.provider != "Dummy":
+        frappe.throw("Enable the WhatsApp simulator first.")
     content = checked_text(content, "Incoming message", 2000)
-    digest = fingerprint({"lead": lead, "content": content})
-    key = fingerprint({"account": ep.provider_account, "key": event_key or str(uuid.uuid4())})
+    event_key = checked_text(event_key, "Callback identity", 100, required=False)
+    digest = fingerprint({"lead": lead, "endpoint": endpoint, "content": content})
+    key = fingerprint({"account": ep.provider_account, "endpoint": endpoint, "key": event_key or str(uuid.uuid4())})
     old = frappe.db.get_value("UC Provider Event", {"event_key": key}, ["name", "payload_hash"], as_dict=True)
     if old:
         if old.payload_hash != digest:

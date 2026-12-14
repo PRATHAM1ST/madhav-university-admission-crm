@@ -25,6 +25,7 @@ META_TOKEN = "fictional-meta-bearer"
 META_APP_SECRET = b"fictional-admissions-meta-fixture"
 EXOTEL_AUTH = "Basic ZmljdGlvbmFsLWtleTpmaWN0aW9uYWwtdG9rZW4="
 EXOTEL_CALLBACK_TOKEN = "fictional-exotel-callback"
+META_RECEIPT_STATES = {"sent": "Sent", "delivered": "Delivered", "read": "Read", "failed": "Failed"}
 
 
 @dataclass(frozen=True)
@@ -100,15 +101,21 @@ def meta_template_fixture(method, authorization, path, definition, decision="PEN
 
 
 def read_meta_event(body, signature):
-    if not hmac.compare_digest(meta_signature(body), signature):
+    if not isinstance(body, bytes) or len(body) > 64 * 1024:
+        raise ValueError("Invalid Meta fixture body.")
+    if not isinstance(signature, str) or not signature.isascii() or not hmac.compare_digest(meta_signature(body), signature):
         raise ValueError("Invalid Meta fixture signature.")
-    event = json.loads(body)
-    entry, = event["entry"]
-    change, = entry["changes"]
-    value = change["value"]
-    if (event["object"] != "whatsapp_business_account" or change["field"] != "messages"
-            or value["metadata"]["phone_number_id"] != PHONE_ID):
-        raise ValueError("Invalid Meta fixture sender.")
+    try:
+        event = json.loads(body)
+        entry, = event["entry"]
+        change, = entry["changes"]
+        value = change["value"]
+        if (event["object"] != "whatsapp_business_account" or entry["id"] != "100000000000002"
+                or change["field"] != "messages" or value["messaging_product"] != "whatsapp"
+                or value["metadata"]["phone_number_id"] != PHONE_ID):
+            raise ValueError("Unexpected Meta fixture envelope.")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("Invalid Meta fixture envelope.") from exc
     return value
 
 
@@ -198,18 +205,30 @@ class DummyProvider:
             return body, meta_signature(body)
         return receipt_fixture(self.channel, provider_id, correlation, state), EXOTEL_CALLBACK_TOKEN
 
-    def verify_receipt(self, payload, token, provider_id, correlation):
+    def verify_receipt(self, payload, token, provider_id, correlation, *, recipient=None):
+        if not provider_id or not correlation:
+            raise ValueError("Missing provider receipt correlation.")
         if self.channel == "WhatsApp":
-            status, = read_meta_event(payload, token)["statuses"]
-            if status["id"] != provider_id or status["biz_opaque_callback_data"] != correlation:
+            envelope = read_meta_event(payload, token)
+            try:
+                status, = envelope["statuses"]
+                state = META_RECEIPT_STATES[status["status"]]
+                matches = (status["id"] == provider_id and status["biz_opaque_callback_data"] == correlation
+                           and (recipient is None or status["recipient_id"] == recipient.lstrip("+")))
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError("Invalid Meta receipt fields.") from exc
+            if not matches:
                 raise ValueError("Meta receipt does not match the intent.")
-            return {"sent": "Sent", "delivered": "Delivered", "read": "Read", "failed": "Failed"}[status["status"]]
-        if not hmac.compare_digest(token, EXOTEL_CALLBACK_TOKEN):
+            return state
+        if not isinstance(token, str) or not token.isascii() or not hmac.compare_digest(token, EXOTEL_CALLBACK_TOKEN):
             raise ValueError("Invalid Exotel callback token.")
         key = "CallSid" if self.channel == "Voice" else "SmsSid"
-        if payload.get(key) != provider_id or payload.get("CustomField") != correlation:
+        if not isinstance(payload, dict) or payload.get(key) != provider_id or payload.get("CustomField") != correlation:
             raise ValueError("Exotel receipt does not match the intent.")
-        return normalize_receipt(self.channel, payload)
+        try:
+            return normalize_receipt(self.channel, payload)
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise ValueError("Invalid Exotel receipt status.") from exc
 
 
 def get_provider(account, endpoints=None):

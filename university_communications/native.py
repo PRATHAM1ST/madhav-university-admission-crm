@@ -2,6 +2,7 @@
 import frappe
 from frappe.utils import cint
 
+from university_communications.demo import simulation_enabled
 from university_communications.permissions import require_staff
 
 
@@ -42,5 +43,5 @@ def validate_exotel_settings(doc, method=None):
 
 
 def validate_whatsapp_account(doc, method=None):
-    if frappe.conf.get("uc_demo_enabled") and doc.status == "Active":
+    if simulation_enabled() and doc.status == "Active":
         frappe.throw("Keep native WhatsApp accounts inactive on the admissions demo site.", frappe.PermissionError)

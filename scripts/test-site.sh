@@ -8,6 +8,7 @@ if [ ! -f sites/test-admissions.localhost/site_config.json ]; then
 fi
 bench --site test-admissions.localhost set-config allow_tests 1
 bench --site test-admissions.localhost set-config mute_emails 1
+bench --site test-admissions.localhost set-config uc_demo_enabled 1 --parse
 bench --site test-admissions.localhost disable-scheduler
 bench --site test-admissions.localhost migrate
 bench --site test-admissions.localhost run-tests --app university_communications --skip-test-records

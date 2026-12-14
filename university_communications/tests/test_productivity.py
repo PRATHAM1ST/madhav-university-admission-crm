@@ -66,7 +66,9 @@ class TestProductivity(FrappeTestCase):
 
         endpoint = consent.current_endpoint(self.lead, "WhatsApp")
         consent.verify_recipient(self.lead, endpoint, "Fictional test contact")
+        frappe.set_user("Administrator")
         message = api.simulate_incoming(self.lead, "Can I apply this week?")["name"]
+        frappe.set_user(self.users[0])
         self.assertEqual(productivity.dashboard()["queue"][0]["panel"], "whatsapp")
         whatsapp.mark_read(self.lead, message)
         self.assertEqual(productivity.dashboard()["groups"]["whatsapp"]["count"], 0)

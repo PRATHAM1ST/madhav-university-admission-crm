@@ -6,7 +6,7 @@ import { call, callDuration, date, plain, tone } from './api'
 import { callDrafts } from './leadWorkspace'
 
 const props = defineProps({ lead: Object, initial: Object, blocked: String, outcomes: Array, stages: Array, lostReasons: Array,
-  device: String, agent: String, recipient: String, endpoint: String })
+  device: String, agent: String, recipient: String, endpoint: String, manager: Boolean })
 const emit = defineEmits(['close', 'changed', 'shared'])
 const record = ref(props.initial)
 const mobilePane = ref('call')
@@ -181,8 +181,8 @@ onUnmounted(() => {
             <div v-if="record.state === 'Unknown'" class="grid gap-2">
               <span class="text-sm font-medium">Resolve the original request</span>
               <div class="flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" :disabled="busy" @click="resolve('Completed')">Completed</Button>
-                <Button size="sm" variant="outline" :disabled="busy" @click="resolve('Failed')">Failed</Button>
+              <Button v-if="manager" size="sm" variant="outline" :disabled="busy" @click="resolve('Completed')">Completed</Button>
+              <Button v-if="manager" size="sm" variant="outline" :disabled="busy" @click="resolve('Failed')">Failed</Button>
               </div>
             </div>
             <div class="grid gap-2 border-t border-outline-gray-1 pt-3">

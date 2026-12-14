@@ -1,6 +1,7 @@
 from datetime import timedelta
 import frappe
 from frappe.utils import get_datetime, now_datetime
+from university_communications.demo import DISABLED, simulation_enabled
 from university_communications.domain import fingerprint
 from university_communications.permissions import can_access_lead
 
@@ -29,6 +30,8 @@ def has_contact_consent(endpoint_name):
 
 
 def eligibility(endpoint_name, *, actor=None, template=None, operation="Template", expires_at=None):
+    if not simulation_enabled():
+        return DISABLED
     endpoint = frappe.get_doc("UC Endpoint", endpoint_name)
     if actor and (not frappe.db.get_value("User", actor, "enabled") or not can_access_lead(endpoint.lead, actor)):
         return "The requesting counsellor no longer has access to this enquiry."

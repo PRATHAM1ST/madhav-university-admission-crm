@@ -89,7 +89,7 @@ const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: '
         <p v-if="['Unknown', 'Failed', 'Suppressed', 'Cancelled'].includes(item.state)" class="text-sm text-ink-gray-7">{{ item.reason }}</p>
         <div class="flex flex-wrap gap-2">
           <Button v-if="item.can_retry && !endpoint?.blocked_reason" variant="outline" size="sm" @click="action('sms_retry', item)">Retry rejected SMS</Button>
-          <Button v-if="item.state === 'Unknown'" variant="ghost" size="sm" @click="action('receipt', { ...item, channel: 'SMS' })">Resolve simulation</Button>
+          <Button v-if="boot.is_manager && boot.mode === 'Dummy' && item.state === 'Unknown'" variant="ghost" size="sm" @click="action('receipt', { ...item, channel: 'SMS' })">Resolve simulation</Button>
           <Button v-if="item.state === 'Queued'" variant="ghost" size="sm" @click="action('cancel', item)">Cancel request</Button>
         </div>
       </article>

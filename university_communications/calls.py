@@ -10,6 +10,7 @@ from frappe.utils import get_datetime, now_datetime
 
 from university_communications.api import add_note, checked_text, lock, update_lead
 from university_communications.assignments import counsellors
+from university_communications.demo import require_simulation
 from university_communications.domain import STAGES, VOICE_TERMINAL, fingerprint, normalize_phone
 from university_communications.events import apply_dummy_status
 from university_communications.permissions import require_lead, require_manager, require_staff
@@ -142,6 +143,7 @@ def permitted_intent(name, write=False):
 @frappe.whitelist(methods=["POST"])
 def end(intent):
     doc = permitted_intent(intent, write=True)
+    require_simulation()
     lock("UC Outbox", intent)
     doc.reload()
     if doc.state == "Completed":
@@ -209,6 +211,7 @@ def simulate_inbound(phone, event_key, scenario="Connected"):
     from university_communications.notifications import lead_changed, lead_owner, notify
 
     require_manager()
+    require_simulation()
     if scenario not in ("Connected", "Ringing", "Missed"):
         frappe.throw("Choose an inbound simulation.")
     try:
@@ -275,6 +278,7 @@ def inbound_action(name, action):
     from university_communications.notifications import lead_changed, notify
 
     doc = permitted_log(name, write=True)
+    require_simulation()
     if doc.type != "Incoming" or doc.receiver != frappe.session.user:
         frappe.throw("This incoming call was assigned to another counsellor.", frappe.PermissionError)
     transitions = {"Answer": ("Ringing", "In Progress"), "Miss": ("Ringing", "No Answer"),

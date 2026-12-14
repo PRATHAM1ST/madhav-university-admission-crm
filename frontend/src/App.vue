@@ -470,7 +470,7 @@ async function signOut() {
           <div class="flex items-center gap-2 text-base"><Button class="mobile-nav" variant="ghost" icon="lucide-menu" aria-label="Open navigation" @click="menu = true" /><Button variant="ghost" size="sm" class="!px-1" @click="go('leads')">Admissions</Button><Icon name="lucide-chevron-right" class="size-3.5 text-ink-gray-5" /><span class="font-medium">{{ pageTitle }}</span></div>
           <div class="flex items-center gap-2">
             <Button v-if="activeVoice?.record" variant="outline" :icon-left="activeVoice.record.direction === 'Incoming' ? 'lucide-phone-incoming' : 'lucide-phone'" @click="openCall(activeVoice.record)">{{ activeVoice.record.state === 'Unknown' ? 'Call awaiting review' : 'Active call' }} · {{ activeVoice.record.lead_name }}</Button>
-            <Badge label="Simulation mode" theme="amber" />
+            <Badge v-if="boot.mode === 'Dummy'" label="Demo mode" theme="amber" />
             <NotificationCenter :revision="notificationRevision" @open="go" />
             <Button icon="lucide-refresh-cw" variant="ghost" aria-label="Refresh workspace" @click="refreshWorkspace(new Set(['all']))" />
           </div>
@@ -515,7 +515,7 @@ async function signOut() {
     <Dialog v-model:open="menu" title="Workspace"><div class="flex flex-col gap-1"><SidebarItem v-for="[id, label, icon] in availableNav" :key="id" :label="label" :icon="icon" :active="page === id" @click="go(id)" /><SidebarItem label="Open Frappe CRM" icon="lucide-external-link" href="/crm" /><SidebarItem label="Sign out" icon="lucide-log-out" @click="signOut" /></div></Dialog>
     <WorkspaceDialog :dialog="modal" @close="modal = null" @saved="modal = null" />
     <DistributionDialog v-if="distribution" :leads="distribution" @close="distribution = null" @distributed="distributed" />
-    <CallConsole v-if="consoleCall" :key="consoleCall.initial?.id || consoleCall.lead?.name" v-bind="consoleCall" @close="consoleCall = null" @changed="callChanged" @shared="refreshCommunication" />
+    <CallConsole v-if="consoleCall" :key="consoleCall.initial?.id || consoleCall.lead?.name" v-bind="consoleCall" :manager="boot.is_manager && boot.mode === 'Dummy'" @close="consoleCall = null" @changed="callChanged" @shared="refreshCommunication" />
     <Dialog v-if="referenceLead" :open="true" title="Counselling reference" size="3xl" @update:open="open => !open && (referenceLead = '')">
       <div class="max-h-[65dvh] overflow-y-auto">
         <ReferencePanel :lead-id="referenceLead" allow-interest @queued="refreshCommunication(referenceLead)" @interest="load({ quiet: true })" @note-saved="load({ quiet: true })" />

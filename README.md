@@ -110,6 +110,8 @@ bench --site your-site enable-scheduler
 
 Run a queue worker that consumes the `short` queue and keep the Bench scheduler running. For local development, `bench start` starts these processes. Set the site timezone to **Asia/Kolkata**.
 
+Enable simulated communications explicitly on a fictional development site with `bench --site your-site set-config uc_demo_enabled 1 --parse`. The Compose launcher configures this for `admissions.localhost` automatically.
+
 Assign both roles for each account in Frappe Desk:
 
 | Account | Roles |

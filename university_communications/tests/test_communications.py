@@ -62,9 +62,47 @@ class TestCommunications(FrappeTestCase):
         args.update(kwargs)
         return api.send_message(**args)
 
+    def incoming(self, lead, content, key=None):
+        user = frappe.session.user
+        try:
+            frappe.set_user(self.users[2])
+            return api.simulate_incoming(lead, content, key)
+        finally:
+            frappe.set_user(user)
+
+    def test_site_demo_mode_is_required_at_intake_and_dispatch(self):
+        queued = self.send()["name"]
+        with patch.dict(frappe.conf, {"uc_demo_enabled": 0}):
+            self.assertEqual(api.bootstrap()["mode"], "Disabled")
+            with self.assertRaises(frappe.ValidationError):
+                self.send(idempotency_key=self.prefix + ":disabled")
+            with self.assertRaises(frappe.PermissionError):
+                self.incoming(self.lead, "Fictional reply")
+            self.assertEqual(dispatch_intent(queued), "Suppressed")
+            self.assertFalse(frappe.db.exists("UC Dispatch Attempt", {"outbox": queued}))
+
+    def test_manager_callback_and_reconciliation_leave_distinct_records(self):
+        intent = self.send()["name"]
+        dispatch_intent(intent)
+        with self.assertRaises(frappe.PermissionError):
+            api.simulate_receipt(intent, "Delivered")
+        timeout = self.send(idempotency_key=self.prefix + ":timeout", scenario="Timeout")["name"]
+        dispatch_intent(timeout)
+        frappe.set_user(self.users[2])
+        with self.assertRaises(frappe.ValidationError):
+            api.simulate_receipt(intent, "Completed")
+        self.assertEqual(api.simulate_receipt(intent, "Delivered")["state"], "Delivered")
+        self.assertTrue(api.simulate_receipt(intent, "Delivered")["duplicate"])
+        self.assertEqual(api.simulate_receipt(timeout, "Failed")["state"], "Failed")
+        self.assertTrue(api.simulate_receipt(timeout, "Failed")["duplicate"])
+        self.assertEqual(frappe.db.get_value("UC Provider Event", {"outbox": timeout}, "event_type"), "Reconciliation")
+        self.assertEqual(frappe.db.count("UC Access Audit", {"target_name": timeout, "action": "Communication reconciled"}), 1)
+
     def test_whatsapp_signed_inbound_and_quoted_reply_are_lead_scoped(self):
-        incoming = api.simulate_incoming(self.lead, "Please send the checklist", self.prefix)
-        self.assertEqual(incoming, api.simulate_incoming(self.lead, "Please send the checklist", self.prefix))
+        with self.assertRaises(frappe.PermissionError):
+            api.simulate_incoming(self.lead, "Fictional test reply")
+        incoming = self.incoming(self.lead, "Please send the checklist", self.prefix)
+        self.assertEqual(incoming, self.incoming(self.lead, "Please send the checklist", self.prefix))
         result = whatsapp.conversation(self.lead, query="checklist")
         self.assertEqual(result["unread"], 1)
         item, = result["items"]
@@ -100,7 +138,7 @@ class TestCommunications(FrappeTestCase):
             frappe.db.delete("UC Access Audit", {"target_name": doc.name, "action": "WhatsApp template reviewed"})
 
     def test_whatsapp_attachment_dispatch_and_private_download(self):
-        api.simulate_incoming(self.lead, "Please send the fictional brochure", self.prefix)
+        self.incoming(self.lead, "Please send the fictional brochure", self.prefix)
         attachment = whatsapp_media.attach(self.lead, self.prefix + ".png",
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+X5sAAAAASUVORK5CYII=")
         try:
@@ -244,9 +282,9 @@ class TestCommunications(FrappeTestCase):
     def test_closed_reply_window_and_inbound_stop(self):
         with self.assertRaises(frappe.ValidationError):
             self.send(template=None, operation="Reply", content="Hello")
-        api.simulate_incoming(self.lead, "Hello")
+        self.incoming(self.lead, "Hello")
         self.assertEqual(self.send(template=None, operation="Reply", content="Hello")["state"], "Queued")
-        api.simulate_incoming(self.lead, "STOP")
+        self.incoming(self.lead, "STOP")
         with self.assertRaises(frappe.ValidationError):
             self.send(idempotency_key="after-stop", template=None, operation="Reply", content="Hello again")
 
@@ -557,7 +595,7 @@ class TestCommunications(FrappeTestCase):
         preview = next(row for row in knowledge.library(self.lead)["items"] if row["name"] == resource)
         with self.assertRaises(frappe.ValidationError):
             knowledge.share(self.lead, resource, preview["share_version"], self.prefix)
-        api.simulate_incoming(self.lead, "Please share the brochure.")
+        self.incoming(self.lead, "Please share the brochure.")
         intent = knowledge.share(self.lead, resource, preview["share_version"], self.prefix)
         retry = knowledge.share(self.lead, resource, preview["share_version"], self.prefix)
         self.assertEqual(intent["name"], retry["name"])

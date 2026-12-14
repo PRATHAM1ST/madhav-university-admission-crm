@@ -59,7 +59,7 @@
       "fieldname": "event_type",
       "label": "Event Type",
       "fieldtype": "Select",
-      "options": "Status\nIncoming",
+      "options": "Status\nIncoming\nReconciliation",
       "reqd": 1
     },
     {

@@ -89,9 +89,11 @@ def timeline(lead, kind="", actor="", start="", end="", before=""):
             where consent.lead=%(lead)s
             union all
             select concat('event-', event.name), event.occurred_at, 'Provider event', null,
-                   event.normalized_status, concat(event.channel, ' status receipt'), event.outbox, event.channel, null
+                     event.normalized_status, concat(event.channel,
+                       if(event.event_type='Reconciliation', ' manager reconciliation', ' status receipt')),
+                     event.outbox, event.channel, null
             from `tabUC Provider Event` event
-            where event.lead=%(lead)s and event.event_type='Status'
+            where event.lead=%(lead)s and event.event_type in ('Status', 'Reconciliation')
             union all
             select concat('campaign-', recipient.name), recipient.modified, 'Campaign', campaign.created_by,
                    recipient.eligibility_state, campaign.title, campaign.name, 'Campaign', null
@@ -102,7 +104,9 @@ def timeline(lead, kind="", actor="", start="", end="", before=""):
         left join `tabUser` u on entries.actor_id=u.name
         where (%(kind)s='' or entries.kind=%(kind)s)
           and (%(actor)s='' or coalesce(u.full_name, entries.actor_id,
-                  if(entries.kind='Provider event', 'Simulator', 'Applicant')) like %(match_actor)s
+                  case when entries.kind!='Provider event' then 'Applicant'
+                       when entries.content like '%% manager reconciliation' then 'Admissions manager'
+                       else 'Simulator' end) like %(match_actor)s
                   or entries.actor_id like %(match_actor)s)
           and (%(start)s is null or entries.timestamp >= %(start)s)
           and (%(end)s is null or entries.timestamp < %(end)s)
@@ -113,7 +117,7 @@ def timeline(lead, kind="", actor="", start="", end="", before=""):
     rows = items[:PAGE_SIZE]
     for row in rows:
         if row.kind == "Provider event":
-            row.actor = "Simulator"
+            row.actor = "Admissions manager" if row.content.endswith("manager reconciliation") else "Simulator"
     cursor = f"{rows[-1].timestamp}|{rows[-1].activity_key}" if len(items) > PAGE_SIZE else None
     return {"items": rows, "before": cursor}
 

@@ -315,7 +315,7 @@ function submit() {
           <h4 class="mb-1 text-sm font-medium text-ink-gray-6">Quick replies</h4>
           <Button v-for="reply in quickReplies" :key="reply" variant="ghost" @click="addQuickReply(reply)">{{ reply }}</Button>
         </template>
-        <Button v-if="endpoint?.mapping_status === 'Verified'" variant="ghost" @click="runAction('incoming')">Simulate applicant reply</Button>
+        <Button v-if="boot.is_manager && boot.mode === 'Dummy' && endpoint?.mapping_status === 'Verified'" variant="ghost" @click="runAction('incoming')">Simulate applicant reply</Button>
         <Button v-if="boot.is_manager" variant="ghost" @click="dialog = 'review'">Review templates</Button>
       </div>
       <WhatsAppTemplates v-else-if="dialog === 'review'" @changed="refreshTemplates" />
@@ -323,9 +323,9 @@ function submit() {
         <Button v-if="canRespondToMessage" variant="ghost" icon-left="lucide-reply" @click="quote(activeMessage)">Quote message</Button>
         <Button v-if="canRespondToMessage" variant="ghost" icon-left="lucide-smile-plus" @click="dialog = 'reaction'">React to message</Button>
         <Button variant="ghost" icon-left="lucide-copy" @click="copy(activeMessage.content); dialog = ''">Copy message</Button>
-        <Button v-if="activeMessage.state === 'Unknown'" variant="ghost" @click="runAction('receipt', { ...activeMessage, channel: 'WhatsApp' })">Resolve simulation</Button>
+        <Button v-if="boot.is_manager && boot.mode === 'Dummy' && activeMessage.state === 'Unknown'" variant="ghost" @click="runAction('receipt', { ...activeMessage, channel: 'WhatsApp' })">Resolve simulation</Button>
         <Button v-if="activeMessage.state === 'Queued'" variant="ghost" @click="runAction('cancel', activeMessage)">Cancel request</Button>
-        <Button v-if="activeMessage.state === 'Delivered'" variant="ghost" @click="runAction('read_receipt', activeMessage)">Simulate read</Button>
+        <Button v-if="boot.is_manager && boot.mode === 'Dummy' && activeMessage.state === 'Delivered'" variant="ghost" @click="runAction('read_receipt', activeMessage)">Simulate read</Button>
       </div>
       <div v-else-if="dialog === 'reaction' && canRespondToMessage" class="flex flex-wrap gap-2">
         <Button v-for="emoji in ['👍', '❤️', '😊', '🙏']" :key="emoji" :disabled="sending" variant="outline" @click="react(activeMessage, emoji)">{{ emoji }}</Button>
