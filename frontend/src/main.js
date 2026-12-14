@@ -1,7 +1,7 @@
 import { createApp } from 'vue'
-import { createMemoryHistory, createRouter } from 'vue-router'
 import App from './App.vue'
+import { router } from './router'
 import './workspace.css'
 
-const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { render: () => null } }] })
-createApp(App).use(router).mount('#app')
+const app = createApp(App).use(router)
+router.isReady().then(() => app.mount('#app'))

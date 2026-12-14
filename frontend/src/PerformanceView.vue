@@ -182,11 +182,11 @@ onMounted(() => load())
             <tbody>
               <tr v-for="member in team" :key="member.name" :class="{ 'performance-selected': member.name === person.name }">
                 <td>
-                  <button type="button" class="flex items-center gap-2 rounded-8 text-left" :aria-pressed="person.name === member.name" :disabled="busy" @click="selectPerson(member.name)">
+                  <Button variant="ghost" type="button" class="workspace-content-button !h-auto !justify-start gap-2 rounded-8 text-left" :aria-pressed="person.name === member.name" :disabled="busy" @click="selectPerson(member.name)">
                     <Avatar :label="member.full_name" size="sm" />
                     <span><span class="block font-semibold">{{ member.full_name }}</span><span v-if="member.designation" class="block text-sm text-ink-gray-6">{{ member.designation }}</span></span>
                     <Badge v-if="!Number(member.enabled)" label="Inactive" />
-                  </button>
+                  </Button>
                 </td>
                 <td>{{ number(member.portfolio.active) }}</td><td>{{ number(member.activity.leads_reached) }}</td><td>{{ number(member.activity.connected) }}</td>
                 <td><Badge v-if="member.portfolio.overdue" :label="number(member.portfolio.overdue)" theme="amber" /><span v-else>0</span></td>

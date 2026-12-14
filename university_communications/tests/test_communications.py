@@ -5,7 +5,7 @@ import uuid
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime
-from university_communications import api, assignments, calls, campaigns
+from university_communications import activity, api, assignments, calls, campaigns, consent, diagnostics, native, sms, whatsapp, whatsapp_media
 from university_communications.dispatch import dispatch_intent, sweep
 from university_communications.events import apply_receipt, emit_dummy_receipt
 from university_communications.install import seed_configuration
@@ -28,6 +28,7 @@ class TestCommunications(FrappeTestCase):
         self.lead = api.create_lead("Test", "B.Tech", "+919999999999", source_key=self.prefix)["name"]
         self.created_leads.append(self.lead)
         for channel in ("WhatsApp", "SMS", "Voice"):
+            consent.verify_recipient(self.lead, consent.current_endpoint(self.lead, channel), "Fictional test recipient")
             api.record_consent(self.lead, channel, "Grant", "Synthetic test evidence")
         self.template = frappe.db.get_value("UC Template", {"template_revision_key": "campus-visit-en-v1"})
         # Keep queue publication isolated from deterministic test execution. SQL and
@@ -60,6 +61,194 @@ class TestCommunications(FrappeTestCase):
         args = dict(lead=self.lead, channel="WhatsApp", idempotency_key=self.prefix, template=self.template)
         args.update(kwargs)
         return api.send_message(**args)
+
+    def incoming(self, lead, content, key=None):
+        user = frappe.session.user
+        try:
+            frappe.set_user(self.users[2])
+            return api.simulate_incoming(lead, content, key)
+        finally:
+            frappe.set_user(user)
+
+    def test_site_demo_mode_is_required_at_intake_and_dispatch(self):
+        queued = self.send()["name"]
+        with patch.dict(frappe.conf, {"uc_demo_enabled": 0}):
+            self.assertEqual(api.bootstrap()["mode"], "Disabled")
+            with self.assertRaises(frappe.ValidationError):
+                self.send(idempotency_key=self.prefix + ":disabled")
+            with self.assertRaises(frappe.PermissionError):
+                self.incoming(self.lead, "Fictional reply")
+            self.assertEqual(dispatch_intent(queued), "Suppressed")
+            self.assertFalse(frappe.db.exists("UC Dispatch Attempt", {"outbox": queued}))
+
+    def test_manager_callback_and_reconciliation_leave_distinct_records(self):
+        intent = self.send()["name"]
+        dispatch_intent(intent)
+        with self.assertRaises(frappe.PermissionError):
+            api.simulate_receipt(intent, "Delivered")
+        timeout = self.send(idempotency_key=self.prefix + ":timeout", scenario="Timeout")["name"]
+        dispatch_intent(timeout)
+        frappe.set_user(self.users[2])
+        with self.assertRaises(frappe.ValidationError):
+            api.simulate_receipt(intent, "Completed")
+        self.assertEqual(api.simulate_receipt(intent, "Delivered")["state"], "Delivered")
+        self.assertTrue(api.simulate_receipt(intent, "Delivered")["duplicate"])
+        self.assertEqual(api.simulate_receipt(timeout, "Failed")["state"], "Failed")
+        self.assertTrue(api.simulate_receipt(timeout, "Failed")["duplicate"])
+        self.assertEqual(frappe.db.get_value("UC Provider Event", {"outbox": timeout}, "event_type"), "Reconciliation")
+        self.assertEqual(frappe.db.count("UC Access Audit", {"target_name": timeout, "action": "Communication reconciled"}), 1)
+
+    def test_diagnostics_observe_queue_attempts_and_callbacks_with_manager_scope(self):
+        intent = self.send()["name"]
+        for user in (*self.users[:2], "Guest"):
+            frappe.set_user(user)
+            for endpoint, args in ((diagnostics.health, ()), (diagnostics.requests, ()), (diagnostics.lifecycle, (intent,))):
+                with self.assertRaises(frappe.PermissionError):
+                    endpoint(*args)
+        frappe.set_user(self.users[2])
+        account, = [row for row in diagnostics.health()["accounts"] if row.channel == "WhatsApp"]
+        self.assertGreaterEqual(account.queued, 1)
+        self.assertIn(intent, [row.name for row in diagnostics.requests()["items"]])
+        dispatch_intent(intent)
+        emit_dummy_receipt(intent)
+        detail = diagnostics.lifecycle(intent)
+        self.assertEqual(detail["state"], "Delivered")
+        self.assertEqual(detail["attempts"][0].outcome, "Accepted")
+        self.assertEqual({row.normalized_status for row in detail["events"]}, {"Sent", "Delivered"})
+        self.assertNotIn("content", detail)
+        self.assertNotIn("variables_json", detail)
+        cancelled = self.send(idempotency_key=self.prefix + ":cancelled")["name"]
+        api.cancel_intent(cancelled)
+        self.assertEqual(diagnostics.lifecycle(cancelled)["reason"], "Cancelled before dispatch.")
+
+    def test_private_lead_attachment_follows_reassignment(self):
+        self.incoming(self.lead, "Please share the sample image.")
+        attachment = whatsapp_media.attach(self.lead, self.prefix + ".png", "iVBORw0KGgo=")
+        file = frappe.get_doc("File", attachment["file"])
+        self.assertTrue(file.is_downloadable())
+        frappe.set_user(self.users[2])
+        api.update_lead(self.lead, assigned_to=self.users[1])
+        frappe.set_user(self.users[0])
+        self.assertFalse(file.is_downloadable())
+        self.assertFalse(file.has_permission("read"))
+        frappe.set_user(self.users[1])
+        self.assertTrue(file.is_downloadable())
+
+    def test_delayed_receipt_waits_for_manager_callback_without_resending(self):
+        name = self.send(scenario="Delayed")["name"]
+        self.assertEqual(dispatch_intent(name), "Accepted")
+        emit_dummy_receipt(name)
+        self.assertEqual(frappe.db.get_value("UC Outbox", name, "state"), "Accepted")
+        frappe.set_user(self.users[2])
+        self.assertEqual(api.simulate_receipt(name, "Delivered")["state"], "Delivered")
+        self.assertEqual(api.simulate_receipt(name, "Sent")["state"], "Delivered")
+        self.assertEqual(frappe.db.count("UC Dispatch Attempt", {"outbox": name}), 1)
+
+    def test_whatsapp_signed_inbound_and_quoted_reply_are_lead_scoped(self):
+        with self.assertRaises(frappe.PermissionError):
+            api.simulate_incoming(self.lead, "Fictional test reply")
+        incoming = self.incoming(self.lead, "Please send the checklist", self.prefix)
+        self.assertEqual(incoming, self.incoming(self.lead, "Please send the checklist", self.prefix))
+        result = whatsapp.conversation(self.lead, query="checklist")
+        self.assertEqual(result["unread"], 1)
+        item, = result["items"]
+        self.assertTrue(item.provider_id.startswith("wamid."))
+        whatsapp.mark_read(self.lead, item.name)
+        reply = self.send(template=None, operation="Reply", content="Here is your checklist.", reply_to=item.item_key)
+        self.assertEqual(dispatch_intent(reply["name"]), "Accepted")
+        emit_dummy_receipt(reply["name"])
+        result = whatsapp.conversation(self.lead)
+        self.assertEqual(result["unread"], 0)
+        self.assertEqual(result["items"][-1].quoted_message, "Please send the checklist")
+        self.assertEqual(result["items"][-1].state, "Delivered")
+        frappe.set_user(self.users[1])
+        with self.assertRaises(frappe.PermissionError):
+            whatsapp.conversation(self.lead)
+
+    def test_whatsapp_provider_review_requires_manager_and_pending_revision(self):
+        with self.assertRaises(frappe.PermissionError):
+            whatsapp.review_template(self.template)
+        frappe.set_user(self.users[2])
+        doc = frappe.get_doc("UC Template", self.template)
+        original = {key: doc.get(key) for key in ("provider_template_id", "provider_status", "approval_status")}
+        try:
+            self.assertEqual(whatsapp.review_template(doc.name)["status"], "PENDING")
+            self.assertEqual(whatsapp.review_template(doc.name, "Rejected")["status"], "REJECTED")
+            self.assertEqual(frappe.db.get_value("UC Template", doc.name, "approval_status"), "Rejected")
+            with self.assertRaises(frappe.ValidationError):
+                whatsapp.review_template(doc.name, "Approved")
+            whatsapp.review_template(doc.name)
+            self.assertEqual(whatsapp.review_template(doc.name, "Approved")["status"], "APPROVED")
+        finally:
+            frappe.db.set_value("UC Template", doc.name, original)
+            frappe.db.delete("UC Access Audit", {"target_name": doc.name, "action": "WhatsApp template reviewed"})
+
+    def test_whatsapp_attachment_dispatch_and_private_download(self):
+        self.incoming(self.lead, "Please send the fictional brochure", self.prefix)
+        attachment = whatsapp_media.attach(self.lead, self.prefix + ".png",
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+X5sAAAAASUVORK5CYII=")
+        try:
+            queued = self.send(template=None, operation="Reply", attachment=attachment["file"])
+            self.assertEqual(dispatch_intent(queued["name"]), "Accepted")
+            shown = whatsapp.conversation(self.lead)["items"][-1]
+            self.assertEqual(shown.media["kind"], "image")
+            whatsapp_media.download(queued["name"])
+            self.assertEqual(frappe.local.response["content_type"], "image/png")
+            frappe.set_user(self.users[1])
+            with self.assertRaises(frappe.PermissionError):
+                whatsapp_media.download(queued["name"])
+        finally:
+            frappe.set_user("Administrator")
+            frappe.delete_doc("File", attachment["file"], ignore_permissions=True)
+
+    def test_sms_preview_and_retry_of_a_confirmed_rejection(self):
+        template = frappe.db.get_value("UC Template", {"template_revision_key": "follow-up-sms-en-v1"})
+        preview = sms.preview(self.lead, template)
+        self.assertEqual(preview["recipient"], "+919999999999")
+        self.assertEqual(preview["sender"], "DEMO")
+        rejected = self.send(channel="SMS", template=template, scenario="Rejected")["name"]
+        self.assertEqual(dispatch_intent(rejected), "Failed")
+        self.assertTrue(sms.history(self.lead)["items"][0].can_retry)
+        retried = sms.retry(rejected)
+        self.assertEqual(sms.retry(rejected)["name"], retried["name"])
+        self.assertEqual(retried["content"], preview["body"])
+        timeout = self.send(channel="SMS", template=template, scenario="Timeout",
+                            idempotency_key=self.prefix + "-timeout")["name"]
+        self.assertEqual(dispatch_intent(timeout), "Unknown")
+        with self.assertRaises(frappe.ValidationError):
+            sms.retry(timeout)
+
+    def test_corrected_recipient_requires_fresh_verification_and_consent(self):
+        previous = consent.current_endpoint(self.lead, "WhatsApp")
+        queued = self.send()["name"]
+        with self.assertRaises(frappe.PermissionError):
+            consent.correct_recipient(self.lead, "WhatsApp", previous, "+919000000005", "Test correction")
+        frappe.set_user(self.users[2])
+        corrected = consent.correct_recipient(self.lead, "WhatsApp", previous, "+919000000005", "Test correction")["name"]
+        frappe.set_user(self.users[0])
+        self.assertEqual(frappe.db.get_value("UC Outbox", queued, "state"), "Suppressed")
+        with self.assertRaises(frappe.ValidationError):
+            api.record_consent(self.lead, "WhatsApp", "Grant", "Recorded permission")
+        consent.verify_recipient(self.lead, corrected, "Confirmed independently")
+        with self.assertRaises(frappe.ValidationError):
+            self.send(idempotency_key=self.prefix + "-without-grant")
+        api.record_consent(self.lead, "WhatsApp", "Grant", "Permission for this number", source="Fictional intake form")
+        with self.assertRaises(frappe.ValidationError):
+            self.send(idempotency_key=self.prefix + "-old-endpoint", expected_endpoint=previous)
+        self.assertEqual(self.send(idempotency_key=self.prefix + "-with-grant")["state"], "Queued")
+        self.assertEqual([row.phone_e164 for row in consent.history(self.lead, "WhatsApp")], ["+919000000005", "+919999999999"])
+
+    def test_activity_uses_deterministic_ties_and_lead_permissions(self):
+        notes = [api.add_note(self.lead, text)["name"] for text in ("First note", "Second note")]
+        timestamp = now_datetime()
+        for note in notes:
+            frappe.db.set_value("Comment", note, "creation", timestamp)
+        self.assertEqual([row.document for row in activity.timeline(self.lead, kind="Note", actor=self.users[0])["items"]],
+                         sorted(notes, reverse=True))
+        self.assertEqual(activity.timeline(self.lead, kind="Note", actor="wrong@example.test")["items"], [])
+        frappe.set_user(self.users[1])
+        with self.assertRaises(frappe.PermissionError):
+            activity.timeline(self.lead)
 
     def test_duplicate_command_and_conflicting_payload(self):
         one = self.send()
@@ -100,6 +289,10 @@ class TestCommunications(FrappeTestCase):
         api.record_consent(self.lead, "WhatsApp", "Revoke", "Test opt-out after queueing")
         self.assertEqual(dispatch_intent(name), "Suppressed")
         self.assertFalse(frappe.db.exists("UC Dispatch Attempt", {"outbox": name}))
+        with self.assertRaises(frappe.ValidationError):
+            self.send(idempotency_key=self.prefix + "-after-revocation")
+        endpoint = next(row for row in api.lead_detail(self.lead)["endpoints"] if row.channel == "WhatsApp")
+        self.assertEqual(endpoint.consent_state, "Revoked")
 
     def test_recheck_paused_provider(self):
         name = self.send()["name"]
@@ -135,9 +328,9 @@ class TestCommunications(FrappeTestCase):
     def test_closed_reply_window_and_inbound_stop(self):
         with self.assertRaises(frappe.ValidationError):
             self.send(template=None, operation="Reply", content="Hello")
-        api.simulate_incoming(self.lead, "Hello")
+        self.incoming(self.lead, "Hello")
         self.assertEqual(self.send(template=None, operation="Reply", content="Hello")["state"], "Queued")
-        api.simulate_incoming(self.lead, "STOP")
+        self.incoming(self.lead, "STOP")
         with self.assertRaises(frappe.ValidationError):
             self.send(idempotency_key="after-stop", template=None, operation="Reply", content="Hello again")
 
@@ -149,6 +342,68 @@ class TestCommunications(FrappeTestCase):
         apply_receipt(name, "Completed", self.prefix)
         self.assertEqual(frappe.db.get_value("CRM Call Log", call, "status"), "Completed")
         self.assertEqual(frappe.db.get_value("UC Recording Asset", {"crm_call_log": call}, "state"), "Absent")
+        self.assertFalse(calls.history(self.lead)["native_logs"])
+
+    def test_native_exotel_history_is_lead_scoped(self):
+        log = frappe.get_doc({
+            "doctype": "CRM Call Log", "id": self.prefix, "type": "Outgoing",
+            "telephony_medium": "Exotel", "status": "Completed", "medium": "+919999999998",
+            "from": "+919999999998", "to": "+919999999999",
+            "reference_doctype": "CRM Lead", "reference_docname": self.lead,
+        }).insert(ignore_permissions=True)
+        result = calls.history(self.lead)
+        self.assertEqual([row.name for row in result["native_logs"]], [log.name])
+        self.assertFalse(result["items"])
+        frappe.set_user(self.users[1])
+        with self.assertRaises(frappe.PermissionError):
+            calls.history(self.lead)
+
+    def test_native_whatsapp_templates_use_upstream_permissions(self):
+        installed = "frappe_whatsapp" in frappe.get_installed_apps()
+        self.assertEqual(native.provider_tools()["whatsapp_templates"],
+                         installed and frappe.has_permission("WhatsApp Templates", "read"))
+        frappe.set_user("Guest")
+        with self.assertRaises(frappe.PermissionError):
+            native.whatsapp_templates()
+        if not installed:
+            return
+        frappe.set_user("Administrator")
+        for status in ("APPROVED", "PENDING"):
+            name = f"{self.prefix}-{status}"
+            template = frappe.get_doc({
+                "doctype": "WhatsApp Templates", "name": name, "template_name": name,
+                "template": "Fictional admissions template", "status": status, "for_doctype": "CRM Lead",
+            })
+            # The catalogue reads upstream records without asking Meta to create a template.
+            template.db_insert()
+        try:
+            self.assertEqual([row.name for row in native.whatsapp_templates(self.prefix)["items"]],
+                             [f"{self.prefix}-APPROVED"])
+        finally:
+            frappe.db.delete("WhatsApp Templates", {"template_name": ["in", [f"{self.prefix}-APPROVED", f"{self.prefix}-PENDING"]]})
+
+    def test_demo_blocks_native_whatsapp_send_through_inactive_account(self):
+        if "frappe_whatsapp" not in frappe.get_installed_apps():
+            self.skipTest("Requires the optional Frappe WhatsApp app")
+
+        frappe.set_user("Administrator")
+        with patch.dict(frappe.conf, {"uc_demo_enabled": 1}):
+            account = frappe.get_doc({
+                "doctype": "WhatsApp Account", "account_name": self.prefix, "status": "Inactive",
+                "url": "https://provider.example.invalid", "token": "synthetic-test-credential",
+                "version": "v22.0", "phone_id": "1234",
+            }).insert()
+            self.reference_docs.append((account.doctype, account.name))
+            message = frappe.get_doc({
+                "doctype": "WhatsApp Message", "type": "Outgoing", "content_type": "text",
+                "to": "+919999999999", "message": "Synthetic message", "whatsapp_account": account.name,
+            })
+            with patch(f"{type(message).__module__}.make_post_request", return_value={"messages": [{"id": "synthetic"}]}) as post:
+                with self.assertRaisesRegex(frappe.ValidationError, "communication workspace for simulations"):
+                    message.send_outgoing()
+                post.assert_not_called()
+        with patch.dict(frappe.conf, {"uc_demo_enabled": 0}):
+            self.assertEqual(account.get_password("token"), "synthetic-test-credential")
 
     def test_manager_assignment_revokes_original_access(self):
         frappe.set_user(self.users[2])
@@ -195,6 +450,32 @@ class TestCommunications(FrappeTestCase):
         frappe.set_user(self.users[1])
         with self.assertRaises(frappe.PermissionError):
             calls.recording(call)
+
+    def test_active_call_is_restored_per_agent_and_blocks_parallel_voice_commands(self):
+        args = {"channel": "Voice", "template": None, "operation": "Call", "scenario": "Connected"}
+        intent = self.send(**args)["name"]
+        self.assertEqual(self.send(**args)["name"], intent)
+        self.assertEqual(calls.active_call()["record"]["intent"], intent)
+        with self.assertRaises(frappe.ValidationError):
+            self.send(**args, idempotency_key=self.prefix + "-another")
+        frappe.set_user(self.users[1])
+        self.assertIsNone(calls.active_call()["record"])
+        frappe.set_user(self.users[0])
+        dispatch_intent(intent)
+        emit_dummy_receipt(intent)
+        self.assertEqual(calls.active_call()["record"]["state"], "In Progress")
+        calls.end(intent)
+        self.assertIsNone(calls.active_call()["record"])
+
+    def test_inbound_ringing_uses_the_recipient_agent_console(self):
+        frappe.set_user(self.users[2])
+        inbound = calls.simulate_inbound("+919999999999", self.prefix, "Ringing")
+        frappe.set_user(self.users[0])
+        name = inbound["call_log"]
+        self.assertEqual(calls.active_call()["record"]["state"], "Ringing")
+        self.assertEqual(calls.inbound_action(name, "Answer")["state"], "In Progress")
+        self.assertEqual(calls.inbound_action(name, "End")["recording"], "Ready")
+        self.assertIsNone(calls.active_call()["record"])
 
     def test_inbound_routes_to_active_owner_and_deduplicates_provider_event(self):
         with self.assertRaises(frappe.PermissionError):
@@ -360,7 +641,7 @@ class TestCommunications(FrappeTestCase):
         preview = next(row for row in knowledge.library(self.lead)["items"] if row["name"] == resource)
         with self.assertRaises(frappe.ValidationError):
             knowledge.share(self.lead, resource, preview["share_version"], self.prefix)
-        api.simulate_incoming(self.lead, "Please share the brochure.")
+        self.incoming(self.lead, "Please share the brochure.")
         intent = knowledge.share(self.lead, resource, preview["share_version"], self.prefix)
         retry = knowledge.share(self.lead, resource, preview["share_version"], self.prefix)
         self.assertEqual(intent["name"], retry["name"])

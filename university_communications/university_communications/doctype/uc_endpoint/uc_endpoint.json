@@ -13,6 +13,9 @@
     "external_identity",
     "phone_e164",
     "mapping_status",
+    "verification_evidence",
+    "verified_at",
+    "verified_by",
     "last_customer_message_at"
   ],
   "fields": [
@@ -67,8 +70,24 @@
       "fieldname": "mapping_status",
       "label": "Mapping Status",
       "fieldtype": "Select",
-      "options": "Verified\nReview",
+      "options": "Verified\nReview\nSuperseded",
       "default": "Review"
+    },
+    {
+      "fieldname": "verification_evidence",
+      "label": "Verification Evidence",
+      "fieldtype": "Small Text"
+    },
+    {
+      "fieldname": "verified_at",
+      "label": "Verified At",
+      "fieldtype": "Datetime"
+    },
+    {
+      "fieldname": "verified_by",
+      "label": "Verified By",
+      "fieldtype": "Link",
+      "options": "User"
     },
     {
       "fieldname": "last_customer_message_at",

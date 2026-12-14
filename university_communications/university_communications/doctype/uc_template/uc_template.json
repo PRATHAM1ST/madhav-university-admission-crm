@@ -14,6 +14,12 @@
     "revision",
     "approval_status",
     "body",
+    "category",
+    "header_text",
+    "footer_text",
+    "quick_reply_buttons",
+    "provider_template_id",
+    "provider_status",
     "dlt_pe_id",
     "dlt_header",
     "dlt_content_id"
@@ -77,6 +83,41 @@
       "label": "Body",
       "fieldtype": "Text",
       "reqd": 1
+    },
+    {
+      "fieldname": "category",
+      "label": "Category",
+      "fieldtype": "Select",
+      "options": "UTILITY\nMARKETING",
+      "default": "UTILITY"
+    },
+    {
+      "fieldname": "header_text",
+      "label": "Header Text",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "footer_text",
+      "label": "Footer Text",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "quick_reply_buttons",
+      "label": "Quick Reply Buttons",
+      "fieldtype": "Small Text",
+      "description": "Optional WhatsApp labels, one per line. Up to three."
+    },
+    {
+      "fieldname": "provider_template_id",
+      "label": "Provider Template Id",
+      "fieldtype": "Data",
+      "read_only": 1
+    },
+    {
+      "fieldname": "provider_status",
+      "label": "Provider Status",
+      "fieldtype": "Data",
+      "read_only": 1
     },
     {
       "fieldname": "dlt_pe_id",

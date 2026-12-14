@@ -11,6 +11,10 @@
     "endpoint",
     "eligibility_state",
     "decision_reason",
+    "endpoint_fingerprint",
+    "rendered_message",
+    "sms_segments",
+    "execution_reason",
     "outbox"
   ],
   "fields": [
@@ -52,6 +56,26 @@
     {
       "fieldname": "decision_reason",
       "label": "Decision Reason",
+      "fieldtype": "Small Text"
+    },
+    {
+      "fieldname": "endpoint_fingerprint",
+      "label": "Endpoint Fingerprint",
+      "fieldtype": "Data"
+    },
+    {
+      "fieldname": "rendered_message",
+      "label": "Rendered Message",
+      "fieldtype": "Text"
+    },
+    {
+      "fieldname": "sms_segments",
+      "label": "Sms Segments",
+      "fieldtype": "Int"
+    },
+    {
+      "fieldname": "execution_reason",
+      "label": "Execution Reason",
       "fieldtype": "Small Text"
     },
     {

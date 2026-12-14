@@ -1,15 +1,16 @@
-export async function call(method, args = {}, post = false) {
+export async function call(method, args = {}, post = false, { signal } = {}) {
   const path = method.includes('.') ? method : `api.${method}`
   const url = `/api/method/university_communications.${path}`
   const csrf = document.querySelector('meta[name="csrf-token"]').content
   const response = await fetch(post ? url : `${url}?${new URLSearchParams(args)}`, {
     method: post ? 'POST' : 'GET',
     headers: { 'Content-Type': 'application/json', 'X-Frappe-CSRF-Token': csrf },
+    signal,
     ...(post ? { body: JSON.stringify(args) } : {}),
   })
   const data = await response.json().catch(() => ({}))
   if (!response.ok || data.exc) {
-    if (response.status === 401) location.href = '/login?redirect-to=/admissions'
+    if (response.status === 401) location.href = '/login?redirect-to=' + encodeURIComponent(location.pathname + location.search + location.hash)
     let message = typeof data.message === 'string' ? data.message : 'The request could not be completed.'
     try { message = JSON.parse(JSON.parse(data._server_messages)[0]).message } catch { /* use fallback */ }
     throw new Error(plain(message))

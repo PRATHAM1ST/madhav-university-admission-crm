@@ -9,7 +9,8 @@ from university_communications.domain import fingerprint
 from university_communications.permissions import require_lead, require_manager, require_staff
 from university_communications.policy import audit, eligibility, endpoint_for
 
-KINDS = ("Programme details", "FAQ", "Brochure", "Admissions guide", "Shared note", "Link")
+KINDS = ("Programme details", "Eligibility", "Fees", "Scholarships", "Admissions guide",
+         "FAQ", "Brochure", "Important dates", "Quick reply", "Shared note", "Link")
 STATES = ("Draft", "Published", "Archived")
 PROGRAMME_FIELDS = ["name", "title", "degree", "subject", "overview", "active"]
 PAGE_SIZE = 24
@@ -75,7 +76,7 @@ def library(lead=None, programme=None, search="", kind="", offset=0, manage=0):
             (coalesce(r.programme, '')='' or p.active=1)))
           and (%(programme)s='' or coalesce(r.programme, '')='' or r.programme=%(programme)s)
           and (%(kind)s='' or r.kind=%(kind)s)
-          and (%(query)s='' or r.title like %(pattern)s or r.body like %(pattern)s
+          and (%(query)s='' or r.title like %(pattern)s or r.kind like %(pattern)s or r.body like %(pattern)s
             or r.share_text like %(pattern)s or p.title like %(pattern)s
             or p.degree like %(pattern)s or p.subject like %(pattern)s)
         order by (coalesce(r.programme, '')='') asc, r.title asc, r.name asc

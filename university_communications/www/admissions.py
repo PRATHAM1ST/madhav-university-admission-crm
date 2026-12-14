@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import frappe
 from frappe.sessions import get_csrf_token
@@ -13,5 +14,10 @@ def get_context(context):
     require_staff()
     context.csrf_token = get_csrf_token()
     context.no_cache = 1
-    bundle = Path(frappe.get_app_path("university_communications", "public", "admissions", "app.js"))
-    context.asset_version = bundle.stat().st_mtime_ns if bundle.is_file() else "missing"
+    assets = Path(frappe.get_app_path("university_communications", "public", "admissions"))
+    manifest = assets / "manifest.json"
+    try:
+        context.entry_file = json.loads(manifest.read_text(encoding="utf-8"))["src/main.js"]["file"]
+        context.asset_version = manifest.stat().st_mtime_ns
+    except (OSError, ValueError, KeyError):
+        context.entry_file = None

@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { Select } from 'frappe-ui'
+import { Button, Select } from 'frappe-ui'
 import { date } from './api'
 
 const props = defineProps({ rows: Array, start: String, end: String })
@@ -46,10 +46,10 @@ watch([metric, () => props.start, () => props.end, () => props.rows], () => { se
       <span class="text-sm text-ink-gray-6">{{ point?.label || 'In this period' }}</span>
     </div>
     <div v-if="total" class="performance-bars" :style="{ gridTemplateColumns: `repeat(${bins.length}, minmax(0, 1fr))` }" aria-label="Activity by date">
-      <button v-for="bin in bins" :key="bin.key" type="button" :aria-label="`${bin.label}, ${bin.count}`" :title="`${bin.label} · ${bin.count}`"
+      <Button variant="ghost" v-for="bin in bins" :key="bin.key" type="button" class="workspace-content-button" :aria-label="`${bin.label}, ${bin.count}`" :title="`${bin.label} · ${bin.count}`"
         :aria-pressed="selected === bin.key" @click="selected = selected === bin.key ? null : bin.key">
-        <span :style="{ height: `${Math.max(2, bin.count / maximum * 100)}%` }" :class="{ 'empty-bar': !bin.count }" />
-      </button>
+        <span class="trend-bar" :style="{ height: `${Math.max(2, bin.count / maximum * 100)}%` }" :class="{ 'empty-bar': !bin.count }" />
+      </Button>
     </div>
     <p v-else class="grid h-24 place-items-center text-center text-sm text-ink-gray-6">No activity for this metric in the selected period.</p>
     <div class="mt-2 flex justify-between text-sm text-ink-gray-6"><span>{{ date(start) }}</span><span>{{ date(end) }}</span></div>

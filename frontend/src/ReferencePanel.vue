@@ -5,7 +5,7 @@ import WorkspaceDialog from './WorkspaceDialog.vue'
 import { call, tone } from './api'
 
 const props = defineProps({ leadId: String, manager: Boolean, compact: Boolean, allowInterest: Boolean, revision: Number })
-const emit = defineEmits(['queued', 'interest'])
+const emit = defineEmits(['queued', 'interest', 'note-saved'])
 const data = ref(null)
 const personal = ref(null)
 const tab = ref('library')
@@ -35,6 +35,8 @@ const tabs = computed(() => [
 ])
 const programmes = computed(() => data.value?.programmes || [])
 const selectedProgramme = computed(() => programmes.value.find(row => row.name === programme.value))
+const showOverview = ref(false)
+watch(programme, () => { showOverview.value = false })
 const programmeOptions = computed(() => [
   { value: '', label: 'All programmes' },
   ...programmes.value.map(row => ({
@@ -163,15 +165,6 @@ function sendTemplate() {
     'Approved template queued. A reply will open the window for the resource.'))
 }
 
-function simulateReply() {
-  return action(async () => {
-    await call('simulate_incoming', { lead: props.leadId, content: 'Thanks! Please share the details here.' }, true)
-    await load()
-    notice.value = 'Simulated reply saved.'
-    emit('queued')
-  })
-}
-
 function setInterest() {
   return action(async () => {
     await call('knowledge.set_interest', { lead: props.leadId, programme: programme.value }, true)
@@ -179,6 +172,22 @@ function setInterest() {
     notice.value = 'Lead interest updated.'
     emit('interest')
   })
+}
+
+function editCounsellingNote() {
+  dialog.value = {
+    title: 'Record counselling note', action: 'Save counselling note',
+    fields: [
+      { key: 'discussion', label: 'Applicant questions and discussion', type: 'textarea', maxlength: 1400, required: true },
+      { key: 'outcome', label: 'Counselling outcome', type: 'textarea', maxlength: 300, required: true },
+      { key: 'next_action', label: 'Agreed next action', type: 'textarea', maxlength: 250 },
+    ],
+    submit: async values => {
+      await call('productivity.add_counselling_note', { ...values, lead: props.leadId }, true)
+      notice.value = 'Counselling note saved to lead activity.'
+      emit('note-saved')
+    },
+  }
 }
 
 async function editNote(item) {
@@ -251,6 +260,7 @@ function editResource(row) {
       <Button v-if="data && canManage && tab === 'library'" variant="solid" icon-left="lucide-plus" @click="editResource()">Add resource</Button>
       <Button v-if="data && canManage && tab === 'programmes'" variant="solid" icon-left="lucide-plus" @click="editProgramme()">Add programme</Button>
       <Button v-if="data && tab === 'notes' && !noteDraft" variant="outline" icon-left="lucide-plus" @click="editNote()">New personal note</Button>
+      <Button v-if="data && leadId" size="sm" variant="outline" icon-left="lucide-notebook-pen" @click="editCounsellingNote">Counselling note</Button>
     </div>
     <Alert v-if="error" :title="error" theme="red" />
     <Alert v-if="notice" :title="notice" theme="green" role="status" />
@@ -258,7 +268,7 @@ function editResource(row) {
     <template v-if="data">
       <div v-if="data.lead_programme" class="reference-context">
         <div class="min-w-0">
-          <p class="text-sm font-medium text-teal-800">Lead interest</p>
+          <p class="text-sm font-medium text-ink-blue-link">Lead interest</p>
           <p class="mt-1 break-words font-semibold">{{ data.interest?.title || data.lead_programme }}</p>
           <p v-if="data.interest" class="mt-1 text-sm text-ink-gray-6">{{ data.interest.degree }} · {{ data.interest.subject }}</p>
         </div>
@@ -271,7 +281,9 @@ function editResource(row) {
         </label>
         <label class="grid min-w-0 gap-1.5 text-sm font-medium">
           {{ tab === 'notes' ? 'Search personal notes' : tab === 'programmes' ? 'Search catalogue' : 'Search resources' }}
-          <TextInput v-model="search" type="search" icon-left="lucide-search" maxlength="120" :placeholder="tab === 'programmes' ? 'Programme, degree or subject' : 'Search by title or text'" />
+          <TextInput v-model="search" type="search" maxlength="120" :placeholder="tab === 'programmes' ? 'Programme, degree or subject' : 'Search by title or text'">
+            <template #prefix><Icon name="lucide-search" class="size-4 text-ink-gray-5" /></template>
+          </TextInput>
         </label>
         <label v-if="tab === 'library'" class="grid min-w-0 gap-1.5 text-sm font-medium">
           Resource type
@@ -282,8 +294,11 @@ function editResource(row) {
           <Select :model-value="archived" :options="[{ value: '0', label: 'Active notes' }, { value: '1', label: 'Archived notes' }]" @update:model-value="value => { archived = value; resetView(); load() }" />
         </label>
       </div>
-      <div v-if="tab === 'library' && selectedProgramme?.overview" class="rounded-8 border border-outline-gray-2 px-3 py-2">
-        <details><summary class="cursor-pointer font-medium">About {{ selectedProgramme.title }}</summary><p class="mt-2 whitespace-pre-wrap break-words text-sm text-ink-gray-7">{{ selectedProgramme.overview }}</p></details>
+      <div v-if="tab === 'library' && selectedProgramme?.overview" class="reference-programme">
+        <div>
+          <Button size="sm" variant="ghost" icon-left="lucide-info" :aria-expanded="showOverview" @click="showOverview = !showOverview">About {{ selectedProgramme.title }}</Button>
+          <p v-if="showOverview" class="mt-2 whitespace-pre-wrap break-words text-sm text-ink-gray-7">{{ selectedProgramme.overview }}</p>
+        </div>
         <Button v-if="allowInterest && selectedProgramme.name !== data.interest?.name" class="mt-2" variant="ghost" size="sm" :loading="busy" @click="setInterest">Set as lead interest</Button>
       </div>
       <Button v-else-if="tab === 'library' && allowInterest && selectedProgramme && selectedProgramme.name !== data.interest?.name" class="w-fit" variant="outline" size="sm" :loading="busy" @click="setInterest">Set as lead interest</Button>
@@ -306,19 +321,19 @@ function editResource(row) {
       </template>
       <template v-else>
         <p v-if="!results.length && !loading" class="reference-empty">{{ tab === 'notes' ? 'No personal notes in this view.' : 'No resources match these filters.' }}</p>
-        <div v-if="results.length" class="grid gap-2" :aria-busy="loading">
+        <div v-if="results.length" class="reference-results grid gap-2" :aria-busy="loading">
           <article v-for="item in results" :key="item.name" class="reference-result">
-            <button type="button" class="reference-result-title" :aria-expanded="expanded === item.name" @click="toggle(item.name)">
+            <Button variant="ghost" type="button" class="workspace-content-button reference-result-title !h-auto !justify-start" :aria-expanded="expanded === item.name" @click="toggle(item.name)">
               <span class="min-w-0 flex-1">
                 <span class="block break-words font-semibold">{{ item.title }}</span>
                 <span class="mt-1 block break-words text-sm text-ink-gray-6">{{ item.kind ? item.kind + ' · ' : '' }}{{ item.programme_title || programmeLabel(item.programme) }}</span>
               </span>
               <Badge v-if="canManage && tab === 'library'" :label="item.state" :theme="item.state === 'Published' ? 'green' : tone(item.state)" />
               <Icon :name="expanded === item.name ? 'lucide-chevron-up' : 'lucide-chevron-down'" class="size-4 shrink-0" />
-            </button>
+            </Button>
             <div v-if="expanded === item.name" class="grid gap-3 border-t border-outline-gray-1 p-3">
               <p v-if="item.body" class="reference-copy">{{ item.body }}</p>
-              <a v-if="item.url" :href="item.url" target="_blank" rel="noopener noreferrer" class="inline-flex w-fit items-center gap-1.5 text-sm font-medium text-teal-800 hover:underline">Open resource link <Icon name="lucide-external-link" class="size-3.5" /></a>
+              <a v-if="item.url" :href="item.url" target="_blank" rel="noopener noreferrer" class="inline-flex w-fit items-center gap-1.5 text-sm font-medium text-ink-blue-link hover:underline">Open resource link <Icon name="lucide-external-link" class="size-3.5" /></a>
               <div class="flex flex-wrap gap-2">
                 <Button v-if="tab === 'notes'" size="sm" variant="outline" @click="editNote(item)">Edit note</Button>
                 <Button v-if="tab === 'notes'" size="sm" variant="ghost" :loading="busy" @click="saveNote(item, item.archived ? 0 : 1)">{{ item.archived ? 'Restore note' : 'Archive note' }}</Button>
@@ -337,7 +352,6 @@ function editResource(row) {
                       <label class="grid gap-1.5 text-sm font-medium">Approved template<Select v-model="template" :options="templateOptions" /></label>
                       <div class="flex flex-wrap gap-2">
                         <Button variant="outline" size="sm" :disabled="!template" :loading="busy" @click="sendTemplate">Simulate template send</Button>
-                        <Button variant="ghost" size="sm" :disabled="busy" @click="simulateReply">Simulate applicant reply</Button>
                       </div>
                     </div>
                     <Button class="w-fit" variant="ghost" size="sm" icon-left="lucide-refresh-cw" :loading="loading" @click="load">Refresh WhatsApp status</Button>
@@ -353,6 +367,6 @@ function editResource(row) {
         </div>
       </template>
     </template>
-    <WorkspaceDialog v-if="canManage" :dialog="dialog" @close="dialog = null" @saved="dialog = null" />
+    <WorkspaceDialog v-if="canManage || leadId" :dialog="dialog" @close="dialog = null" @saved="dialog = null" />
   </section>
 </template>

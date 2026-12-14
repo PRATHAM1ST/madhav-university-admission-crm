@@ -1,5 +1,6 @@
 """Apply the same assigned-lead boundary to commands, lists and direct REST reads."""
 import frappe
+from university_communications.domain import LOST_REASONS
 
 
 def is_manager(user=None):
@@ -36,6 +37,14 @@ def require_lead(name, *, write=False, for_update=False):
         frappe.throw("This enquiry is not assigned to you.", frappe.PermissionError)
     doc.check_permission("write" if write else "read")
     return doc
+
+
+def visible_lead_select(fields):
+    """Compose a permission-filtered Frappe query into a parameterized SQL statement."""
+    query = frappe.get_list("CRM Lead", fields=fields, limit_page_length=0, order_by="", run=False)
+    if not isinstance(query, str):
+        frappe.throw("Enquiry read permission is required.", frappe.PermissionError)
+    return query.replace("%", "%%")
 
 
 def lead_query(user=None):
@@ -79,6 +88,24 @@ def call_permission(doc, user=None, permission_type=None, **kwargs):
     return None
 
 
+def todo_query(user=None):
+    user = user or frappe.session.user
+    if is_manager(user):
+        return ""
+    quoted = frappe.db.escape(user)
+    return f"""(coalesce(`tabToDo`.uc_follow_up,0)=0 or `tabToDo`.reference_type!='CRM Lead'
+        or (`tabToDo`.allocated_to={quoted} and `tabToDo`.reference_name in
+            (select name from `tabCRM Lead` where lead_owner={quoted})))"""
+
+
+def todo_permission(doc, user=None, permission_type=None, **kwargs):
+    user = user or frappe.session.user
+    if (doc.uc_follow_up and doc.reference_type == "CRM Lead" and not is_manager(user)
+            and (doc.allocated_to != user or not can_access_lead(doc.reference_name, user))):
+        return False
+    return None
+
+
 def personal_note_query(user=None):
     user = user or frappe.session.user
     return "`tabUC Personal Reference Note`.owner = " + frappe.db.escape(user)
@@ -91,11 +118,16 @@ def personal_note_permission(doc, user=None, permission_type=None, **kwargs):
 
 
 def validate_lead(doc, method=None):
+    previous = doc.get_doc_before_save()
+    if doc.uc_stage == "Not interested" and (not previous or previous.uc_stage != doc.uc_stage):
+        if doc.uc_lost_reason not in LOST_REASONS:
+            frappe.throw("Choose a reason for closing the enquiry.")
+    if doc.uc_stage != "Not interested" and previous and previous.uc_stage != doc.uc_stage:
+        doc.uc_lost_reason = None
     if doc.is_new():
         if not is_manager() and doc.lead_owner != frappe.session.user:
             frappe.throw("Only managers can assign an enquiry to another user.", frappe.PermissionError)
         return
-    previous = doc.get_doc_before_save()
     if previous and doc.lead_owner != previous.lead_owner and not is_manager():
         frappe.throw("Only managers can reassign an enquiry.", frappe.PermissionError)
     if previous and doc.mobile_no != previous.mobile_no and frappe.db.exists("UC Endpoint", {"lead": doc.name}):
