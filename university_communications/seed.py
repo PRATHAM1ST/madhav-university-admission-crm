@@ -5,6 +5,7 @@ import frappe
 from frappe.utils import now_datetime
 from university_communications.api import create_endpoints, record_consent
 from university_communications.domain import fingerprint
+from university_communications.founder_demo import COUNSELLOR_TWO, check_demo_site, seed_founder_history, seed_founder_reference
 from university_communications.install import seed_configuration
 
 
@@ -82,8 +83,7 @@ def seed_reference_library():
 
 
 def seed_demo():
-    if not frappe.conf.get("uc_demo_enabled"):
-        frappe.throw("Enable uc_demo_enabled only on a development site before seeding.")
+    check_demo_site()
     password = os.environ.get("UC_DEMO_PASSWORD")
     if not password:
         frappe.throw("UC_DEMO_PASSWORD is required to create demo users.")
@@ -96,7 +96,8 @@ def seed_demo():
     for email, first, last, role, crm_role in [
         ("counsellor@example.test", "Neha", "Shah", "Admissions Counsellor", "Sales User"),
         ("manager@example.test", "Arjun", "Rao", "Admissions Manager", "Sales Manager"),
-        ("counsellor.two@example.test", "Riya", "Patel", "Admissions Counsellor", "Sales User"),
+        (COUNSELLOR_TWO, "Riya", "Patel", "Admissions Counsellor", "Sales User"),
+        ("manager.two@example.test", "Leena", "Kapoor", "Admissions Manager", "Sales Manager"),
     ]:
         if not frappe.db.exists("User", email):
             user = frappe.get_doc({"doctype": "User", "email": email, "first_name": first, "last_name": last, "enabled": 1, "user_type": "System User", "send_welcome_email": 0, "new_password": password}).insert(ignore_permissions=True)
@@ -117,13 +118,31 @@ def seed_demo():
         ("Vihaan", "Desai", "MBA", "Ahmedabad", "Not interested", "Normal", "Website enquiry"),
         ("Anika", "Rathore", "B.Des", "Udaipur", "New", "Normal", "Website enquiry"),
         ("Reyansh", "Jain", "B.Pharm", "Surat", "Interested", "High", "Education fair"),
+        ("Tara", "Joshi", "B.Tech Computer Science", "Udaipur", "New", "High", "Website enquiry"),
+        ("Ojas", "Das", "BBA", "Surat", "Contacted", "Normal", "Education fair"),
+        ("Avni", "Sen", "B.Sc Nursing", "Sirohi", "Application Submitted", "High", "Referral"),
+        ("Nila", "Dutta", "MBA", "Jodhpur", "New", "Normal", "Campus walk-in"),
     ]
     for i, (first, last, programme, city, stage, priority, source) in enumerate(rows):
         key = "admissions-demo-v1-" + str(i)
         if frappe.db.exists("CRM Lead", {"uc_source_key": key}):
             continue
         status = frappe.db.get_value("CRM Lead Status", {"lead_status": "New"}) or frappe.db.get_value("CRM Lead Status", {}, "name")
-        doc = frappe.get_doc({"doctype": "CRM Lead", "first_name": first, "last_name": last, "email": first.lower() + "@example.test", "mobile_no": "+9100000000" + str(i).zfill(2), "lead_owner": "counsellor@example.test" if i < 10 else "counsellor.two@example.test", "status": status, "uc_programme": programme, "uc_cycle": "2027–28", "uc_city": city, "uc_stage": stage, "uc_lost_reason": "Timing" if stage == "Not interested" else None, "uc_priority": priority, "uc_source_label": source, "uc_source_key": key, "uc_is_demo": 1, "uc_next_follow_up": now_datetime() + timedelta(hours=i - 2) if i < 5 else None}).insert(ignore_permissions=True)
+        owner = "counsellor@example.test" if i < 10 else COUNSELLOR_TWO
+        doc = frappe.get_doc({
+            "doctype": "CRM Lead", "first_name": first, "last_name": last,
+            "email": first.lower() + "@example.test", "mobile_no": "+9100000000" + str(i).zfill(2),
+            "lead_owner": None if i in (12, 15) else owner, "status": status,
+            "uc_programme": programme, "uc_cycle": "2028–29" if i in (13, 15) else "2027–28",
+            "uc_city": city, "uc_stage": stage, "uc_lost_reason": "Timing" if stage == "Not interested" else None,
+            "uc_priority": priority, "uc_source_label": source, "uc_source_key": key, "uc_is_demo": 1,
+            "uc_next_follow_up": now_datetime() + timedelta(hours=i - 2) if i < 5 else None,
+        })
+        if i in (12, 14):
+            doc.update({"uc_guardian_role": "Parent" if i == 12 else "Guardian",
+                        "uc_guardian_name": "Kiran Joshi" if i == 12 else "Mira Sen",
+                        "uc_guardian_phone": "+9100000001" + str(i)})
+        doc.insert(ignore_permissions=True)
         create_endpoints(doc, verified_fixture=True)
         for channel in ("WhatsApp", "SMS", "Voice"):
             record_consent(doc.name, channel, "Grant", "Fictional demonstration consent. Not evidence for contacting a real person.", "seed:" + key + ":" + channel, source="Demo enrolment")
@@ -137,6 +156,9 @@ def seed_demo():
             frappe.get_doc({"doctype": "ToDo", "allocated_to": doc.lead_owner, "description": "Discuss programme options and confirm the next step.", "reference_type": "CRM Lead", "reference_name": doc.name, "date": doc.uc_next_follow_up.date(), "status": "Open", "uc_follow_up": 1, "uc_due_at": doc.uc_next_follow_up}).insert(ignore_permissions=True)
     if not frappe.db.exists("UC Campaign", {"campaign_key": "demo-campus-visit"}):
         import json
-        leads = frappe.get_all("CRM Lead", filters={"uc_is_demo": 1}, pluck="name", limit=12)
+        leads = frappe.get_all("CRM Lead", filters={"uc_is_demo": 1, "uc_source_key": ["in", [f"admissions-demo-v1-{i}" for i in range(len(rows))]]},
+                               pluck="name", order_by="uc_source_key asc")
         frappe.get_doc({"doctype": "UC Campaign", "campaign_key": "demo-campus-visit", "title": "Campus discovery weekend", "template": frappe.db.get_value("UC Template", {"template_revision_key": "campus-visit-en-v1"}), "audience_json": json.dumps(leads), "state": "Draft", "created_by": "Administrator"}).insert(ignore_permissions=True)
+    seed_founder_reference()
+    seed_founder_history()
     frappe.db.commit()
