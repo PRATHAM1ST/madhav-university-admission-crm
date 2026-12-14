@@ -117,6 +117,9 @@ class TestCommunications(FrappeTestCase):
         self.assertEqual({row.normalized_status for row in detail["events"]}, {"Sent", "Delivered"})
         self.assertNotIn("content", detail)
         self.assertNotIn("variables_json", detail)
+        cancelled = self.send(idempotency_key=self.prefix + ":cancelled")["name"]
+        api.cancel_intent(cancelled)
+        self.assertEqual(diagnostics.lifecycle(cancelled)["reason"], "Cancelled before dispatch.")
 
     def test_private_lead_attachment_follows_reassignment(self):
         self.incoming(self.lead, "Please share the sample image.")

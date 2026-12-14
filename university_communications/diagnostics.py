@@ -109,5 +109,6 @@ def lifecycle(name):
         "name": intent.name, "lead": intent.lead, "channel": intent.channel, "operation": intent.operation,
         "state": intent.state, "creation": intent.creation, "modified": intent.modified,
         "provider_object_id": intent.provider_object_id, "scenario": intent.scenario,
-        "reason": intent.reason, "attempts": attempts, "events": events,
+        "reason": "Cancelled before dispatch." if intent.state == "Cancelled" else intent.reason,
+        "attempts": attempts, "events": events,
     }
