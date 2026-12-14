@@ -66,7 +66,7 @@ def emit_dummy_receipt(name):
         return
     lock("UC Outbox", name)
     doc = frappe.get_doc("UC Outbox", name)
-    if doc.state not in {"Accepted", "Ringing", "Sent"}:
+    if doc.scenario == "Delayed" or doc.state not in {"Accepted", "Ringing", "Sent"}:
         return
     if doc.channel != "Voice":
         if doc.channel == "WhatsApp" and doc.state == "Accepted":

@@ -128,7 +128,7 @@
       "fieldname": "scenario",
       "label": "Scenario",
       "fieldtype": "Select",
-      "options": "Success\nRejected\nTimeout\nConnected\nBusy\nNo Answer",
+      "options": "Success\nRejected\nTimeout\nDelayed\nRate Limited\nConnected\nBusy\nNo Answer",
       "default": "Success"
     },
     {

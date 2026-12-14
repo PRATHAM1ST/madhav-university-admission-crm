@@ -30,9 +30,9 @@ const scenarioTypes = [
 ]
 const results = computed(() => ({
   inbound: ['Ringing', 'Connected', 'Missed'],
-  Voice: ['Connected', 'Busy', 'No Answer', 'Rejected', 'Timeout'],
-  WhatsApp: ['Success', 'Rejected', 'Timeout'],
-  SMS: ['Success', 'Rejected', 'Timeout'],
+  Voice: ['Connected', 'Busy', 'No Answer', 'Rejected', 'Timeout', 'Delayed', 'Rate Limited'],
+  WhatsApp: ['Success', 'Rejected', 'Timeout', 'Delayed', 'Rate Limited'],
+  SMS: ['Success', 'Rejected', 'Timeout', 'Delayed', 'Rate Limited'],
 }[scenario.value] || []))
 const templateOptions = computed(() => props.templates.filter(row => row.channel === scenario.value)
   .map(row => ({ label: row.title, value: row.name })))

@@ -131,6 +131,16 @@ class TestCommunications(FrappeTestCase):
         frappe.set_user(self.users[1])
         self.assertTrue(file.is_downloadable())
 
+    def test_delayed_receipt_waits_for_manager_callback_without_resending(self):
+        name = self.send(scenario="Delayed")["name"]
+        self.assertEqual(dispatch_intent(name), "Accepted")
+        emit_dummy_receipt(name)
+        self.assertEqual(frappe.db.get_value("UC Outbox", name, "state"), "Accepted")
+        frappe.set_user(self.users[2])
+        self.assertEqual(api.simulate_receipt(name, "Delivered")["state"], "Delivered")
+        self.assertEqual(api.simulate_receipt(name, "Sent")["state"], "Delivered")
+        self.assertEqual(frappe.db.count("UC Dispatch Attempt", {"outbox": name}), 1)
+
     def test_whatsapp_signed_inbound_and_quoted_reply_are_lead_scoped(self):
         with self.assertRaises(frappe.PermissionError):
             api.simulate_incoming(self.lead, "Fictional test reply")

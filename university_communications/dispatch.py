@@ -93,7 +93,7 @@ def dispatch_intent(name):
             "provider_account": doc.provider_account, "state": "Pending" if pending else "Absent",
             "reason": "Synthetic playback pending." if pending else "No audio for this simulation.",
         }).insert(ignore_permissions=True)
-    if state == "Accepted":
+    if state == "Accepted" and doc.scenario != "Delayed":
         frappe.enqueue("university_communications.events.emit_dummy_receipt", name=name, queue="short", enqueue_after_commit=True)
     if state in {"Failed", "Unknown"}:
         notify("Communication failed" if state == "Failed" else "Communication needs reconciliation",
@@ -113,5 +113,5 @@ def sweep():
     for name in frappe.get_all("UC Outbox", filters={"state": "Queued"}, pluck="name", limit=200):
         frappe.enqueue("university_communications.dispatch.dispatch_intent", name=name, queue="short", enqueue_after_commit=True)
     # A lost simulation receipt can be recreated deterministically without resending.
-    for name in frappe.get_all("UC Outbox", filters={"state": ["in", ["Accepted", "Ringing", "Sent"]]}, pluck="name", limit=200):
+    for name in frappe.get_all("UC Outbox", filters={"state": ["in", ["Accepted", "Ringing", "Sent"]], "scenario": ["!=", "Delayed"]}, pluck="name", limit=200):
         frappe.enqueue("university_communications.events.emit_dummy_receipt", name=name, queue="short", enqueue_after_commit=True)
