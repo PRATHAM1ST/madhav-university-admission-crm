@@ -487,7 +487,7 @@ async function signOut() {
           <WorkspaceErrorBoundary :key="page">
             <PerformanceView v-if="page === 'performance'" :manager="boot.is_manager" :stages="boot.stages" :revision="performanceRevision" @notice="notify" />
             <ManagerDashboard v-else-if="page === 'analytics'" :revision="analyticsRevision" @open-lead="id => go({ name: 'lead', params: { id } })" />
-            <div v-else-if="page === 'reference'" class="mx-auto grid max-w-screen-lg gap-5">
+            <div v-else-if="page === 'reference'" class="mx-auto grid max-w-screen-xl gap-5">
               <header><h1 class="text-2xl font-semibold">Reference library</h1><p class="mt-1.5 text-ink-gray-6">Find programme details, shared guidance and your personal notes.</p></header>
               <ReferencePanel :manager="boot.is_manager" :revision="referenceRevision" />
             </div>

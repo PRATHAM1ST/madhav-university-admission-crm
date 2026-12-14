@@ -190,7 +190,7 @@ function taskPage(next) {
 </script>
 
 <template>
-  <section class="counsellor-work" :class="{ 'counsellor-work--embedded': leadId }">
+  <section class="counsellor-work" :class="leadId ? 'counsellor-work--embedded' : 'mx-auto w-full max-w-screen-xl'">
     <header v-if="!leadId" class="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h1 class="text-2xl font-semibold">{{ taskId ? 'Task details' : tasksOnly ? 'Follow-ups' : 'Today' }}</h1>
