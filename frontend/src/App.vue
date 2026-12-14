@@ -17,7 +17,6 @@ import ReferencePanel from './ReferencePanel.vue'
 import WorkspaceDialog from './WorkspaceDialog.vue'
 import WorkspaceErrorBoundary from './WorkspaceErrorBoundary.vue'
 import ConversationsPage from './ConversationsPage.vue'
-import ProvidersPage from './ProvidersPage.vue'
 import WorkflowPage from './WorkflowPage.vue'
 import { call } from './api'
 
@@ -28,6 +27,7 @@ import { callDrafts, drafts } from './leadWorkspace'
 const LeadDetail = defineAsyncComponent(() => import('./LeadDetail.vue'))
 const ManagerDashboard = defineAsyncComponent(() => import('./ManagerDashboard.vue'))
 const CampaignsPage = defineAsyncComponent(() => import('./CampaignsPage.vue'))
+const ProvidersPage = defineAsyncComponent(() => import('./ProvidersPage.vue'))
 
 const router = useRouter()
 const currentRoute = useRoute()
@@ -175,7 +175,7 @@ async function load({ quiet = false } = {}) {
       result = await read('campaigns.list_campaigns')
       if (pageRequest === request) campaignRevision.value++
     }
-    else if (page.value === 'providers') result = await read('provider_health')
+    else if (page.value === 'providers') result = await read('diagnostics.health')
     if (pageRequest === request) {
       data.value = result
       if (page.value === 'lead' && result?.lead) {
@@ -275,17 +275,6 @@ async function refreshTemplates() {
   catch (err) { notify(err.message, 'red') }
 }
 
-function inboundCall() {
-  const event_key = crypto.randomUUID()
-  openDialog('Simulate inbound routing', 'Use a demo applicant’s phone number to test who receives the call. Shared or unknown numbers route to the admissions desk.', [
-    { key: 'phone', label: 'Caller number', type: 'tel', required: true, placeholder: '+91…' },
-    { key: 'scenario', label: 'Simulated call', type: 'select', value: 'Ringing', options: ['Ringing', 'Missed', 'Connected'] },
-  ], 'Simulate incoming call', async ({ phone, scenario }) => {
-    const result = await call('calls.simulate_inbound', { phone, scenario, event_key }, true)
-    notify(result.agent ? `Routed to ${result.agent}` : result.route, result.agent ? 'green' : 'amber')
-    callChanged()
-  })
-}
 function followReceipt(id, tries = 0) {
   clearTimeout(pollTimer)
   pollTimer = setTimeout(async () => {
@@ -358,9 +347,6 @@ async function leadAction(action, target) {
     if (action === 'profile') editApplicant()
     if (action === 'call') openCall(target)
     if (action === 'reference') referenceLead.value = lead
-    if (action === 'incoming') openDialog('Simulate a WhatsApp reply', 'A reply opens the service window. Enter STOP to record an opt-out.', [
-      { key: 'content', label: 'Applicant message', type: 'textarea', required: true, value: 'Hi! Could you share the campus visit details?' },
-    ], 'Save reply', values => mutate('simulate_incoming', { lead, ...values, event_key }, 'Incoming reply saved'))
     if (action === 'consent') {
       const revoke = target.has_consent
       openDialog(revoke ? `Revoke ${target.channel} consent` : `Record ${target.channel} consent`, revoke ? 'Queued requests for this channel will be suppressed.' : 'Record the applicant’s permission for admissions updates to this verified recipient.', [
@@ -375,11 +361,7 @@ async function leadAction(action, target) {
       { key: 'phone', label: 'New phone number', type: 'tel', required: true },
       { key: 'evidence', label: 'Correction reason', type: 'textarea', required: true, maxlength: 1000 },
     ], 'Save recipient', values => mutate('consent.correct_recipient', { lead, channel: target.channel, endpoint: target.name, ...values }, 'Recipient updated'))
-    if (action === 'receipt') openDialog('Resolve simulated timeout', 'This applies a dummy receipt to the original request.', [
-      { key: 'status', label: 'Simulated result', type: 'select', value: 'Failed', options: [target.channel === 'Voice' ? 'Completed' : 'Delivered', 'Failed'] },
-    ], 'Save receipt', values => mutate('simulate_receipt', { name: target.name, ...values, event_key }, 'Simulated receipt saved'))
     if (action === 'cancel') await mutate('cancel_intent', { name: target.name }, 'Queued request cancelled')
-    if (action === 'read_receipt') await mutate('simulate_receipt', { name: target.name, status: 'Read', event_key }, 'Simulated read receipt saved')
     if (action === 'sms_retry') {
       await mutate('sms.retry', { name: target.name }, 'SMS retry queued for simulation')
       followReceipt(lead)
@@ -501,12 +483,12 @@ async function signOut() {
                 </div>
               </section>
             </div>
-            <CallHistory v-else-if="page === 'calls' && data" :items="data.items" :manager="boot.is_manager" @open="openCall" @inbound="inboundCall" />
+            <CallHistory v-else-if="page === 'calls' && data" :items="data.items" @open="openCall" />
             <ConversationsPage v-else-if="page === 'conversations' && data" :data="data" />
             <CampaignsPage v-else-if="page === 'campaigns' && data" :campaign-id="currentRoute.params.id" :rows="data" :boot="boot"
               :refresh-key="campaignRevision" @open="id => go(id ? { name: 'campaign', params: { id } } : { name: 'campaigns' })"
               @refresh="load({ quiet: true })" />
-            <ProvidersPage v-else-if="page === 'providers' && data" :data="data" @toggle="item => simpleAction('set_provider_enabled', { name: item.name, enabled: Number(!item.enabled) }, item.enabled ? 'Provider paused' : 'Provider enabled')" />
+            <ProvidersPage v-else-if="page === 'providers' && data" :data="data" :templates="boot.templates" @refresh="load" @toggle="item => simpleAction('set_provider_enabled', { name: item.name, enabled: Number(!item.enabled) }, item.enabled ? 'Provider paused' : 'Provider enabled')" />
             <WorkflowPage v-else-if="page === 'workflow'" />
           </WorkspaceErrorBoundary>
         </main>
@@ -515,7 +497,7 @@ async function signOut() {
     <Dialog v-model:open="menu" title="Workspace"><div class="flex flex-col gap-1"><SidebarItem v-for="[id, label, icon] in availableNav" :key="id" :label="label" :icon="icon" :active="page === id" @click="go(id)" /><SidebarItem label="Open Frappe CRM" icon="lucide-external-link" href="/crm" /><SidebarItem label="Sign out" icon="lucide-log-out" @click="signOut" /></div></Dialog>
     <WorkspaceDialog :dialog="modal" @close="modal = null" @saved="modal = null" />
     <DistributionDialog v-if="distribution" :leads="distribution" @close="distribution = null" @distributed="distributed" />
-    <CallConsole v-if="consoleCall" :key="consoleCall.initial?.id || consoleCall.lead?.name" v-bind="consoleCall" :manager="boot.is_manager && boot.mode === 'Dummy'" @close="consoleCall = null" @changed="callChanged" @shared="refreshCommunication" />
+    <CallConsole v-if="consoleCall" :key="consoleCall.initial?.id || consoleCall.lead?.name" v-bind="consoleCall" @close="consoleCall = null" @changed="callChanged" @shared="refreshCommunication" />
     <Dialog v-if="referenceLead" :open="true" title="Counselling reference" size="3xl" @update:open="open => !open && (referenceLead = '')">
       <div class="max-h-[65dvh] overflow-y-auto">
         <ReferencePanel :lead-id="referenceLead" allow-interest @queued="refreshCommunication(referenceLead)" @interest="load({ quiet: true })" @note-saved="load({ quiet: true })" />

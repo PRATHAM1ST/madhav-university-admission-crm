@@ -11,7 +11,7 @@ export const navigation = [
   ['analytics', 'Management dashboard', 'lucide-chart-pie', true],
   ['campaigns', 'Campaigns', 'lucide-send', true],
   ['workflow', 'Workflow', 'lucide-workflow'],
-  ['providers', 'Providers & costs', 'lucide-settings-2', true],
+  ['providers', 'Integration diagnostics', 'lucide-settings-2', true],
 ]
 
 // The workspace shell stays mounted to retain the call console and session drafts.

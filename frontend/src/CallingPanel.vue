@@ -28,7 +28,7 @@ const history = computed(() => detail.value.calls.items.filter(row => !missedOnl
               <a v-if="boot.provider_tools?.telephony_agents" href="/app/crm-telephony-agent" class="hover:underline" target="_blank" rel="noopener">Telephony agents</a>
             </div>
           </Popover>
-          <Button variant="solid" size="sm" icon-left="lucide-phone" :disabled="!voice || !!voice.blocked_reason" @click="action('call')">Simulate call</Button>
+          <Button variant="solid" size="sm" icon-left="lucide-phone" :disabled="!voice || !!voice.blocked_reason" @click="action('call')">Call</Button>
         </div>
       </div>
       <p v-if="voice?.blocked_reason" class="channel-notice" role="status">{{ voice.blocked_reason }}</p>

@@ -429,15 +429,9 @@ def communication_log(channel=None):
 
 @frappe.whitelist()
 def provider_health():
-    require_manager()
-    accounts = frappe.get_all("UC Provider Account", fields=["name", "title", "channel", "provider", "enabled"])
-    for account in accounts:
-        account["queued"] = frappe.db.count("UC Outbox", {"provider_account": account.name, "state": "Queued"})
-        account["unknown"] = frappe.db.count("UC Outbox", {"provider_account": account.name, "state": "Unknown"})
-        account["failed"] = frappe.db.count("UC Outbox", {"provider_account": account.name, "state": "Failed"})
-        account["oldest_queued"] = frappe.db.get_value("UC Outbox", {"provider_account": account.name, "state": "Queued"}, "creation", order_by="creation asc")
-        account["actual_cost"] = None
-    return accounts
+    from university_communications.diagnostics import health
+
+    return [{**account, "actual_cost": None} for account in health()["accounts"]]
 
 
 @frappe.whitelist(methods=["POST"])

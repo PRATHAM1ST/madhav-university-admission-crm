@@ -6,25 +6,17 @@ import { call, callDuration, date, plain, tone } from './api'
 import { callDrafts } from './leadWorkspace'
 
 const props = defineProps({ lead: Object, initial: Object, blocked: String, outcomes: Array, stages: Array, lostReasons: Array,
-  device: String, agent: String, recipient: String, endpoint: String, manager: Boolean })
+  device: String, agent: String, recipient: String, endpoint: String })
 const emit = defineEmits(['close', 'changed', 'shared'])
 const record = ref(props.initial)
 const mobilePane = ref('call')
 const knowledgeLead = computed(() => props.lead?.name || props.initial?.lead)
-const scenario = ref('Connected')
 const draftKey = props.initial?.id || props.lead?.name
 if (!callDrafts.has(draftKey)) callDrafts.set(draftKey, { outcome: '', note: '', followUp: '', stage: '', nextAction: '' })
 const draft = callDrafts.get(draftKey)
 const error = ref('')
 const busy = ref(false)
 const now = ref(Date.now())
-const options = [
-  { value: 'Connected', label: 'Applicant answers' },
-  { value: 'No Answer', label: 'Applicant does not answer' },
-  { value: 'Busy', label: 'Applicant is busy' },
-  { value: 'Rejected', label: 'Provider rejects the call' },
-  { value: 'Timeout', label: 'Provider times out' },
-]
 const preConnection = ['Queued', 'Dispatching', 'Accepted', 'Ringing']
 const final = ['Completed', 'No Answer', 'Busy', 'Failed']
 const canWrap = computed(() => final.includes(record.value?.state) && !!record.value?.call_log && !!record.value?.lead && !record.value?.outcome)
@@ -41,8 +33,7 @@ const elapsed = computed(() => {
 })
 let timer
 let stopped = false
-let key = crypto.randomUUID()
-let submittedScenario
+const key = crypto.randomUUID()
 
 async function refresh(intent, retries = 0) {
   clearTimeout(timer)
@@ -70,10 +61,8 @@ function perform(handler) {
 
 const start = perform(async () => {
   if (props.blocked || record.value) return
-  if (submittedScenario && submittedScenario !== scenario.value) key = crypto.randomUUID()
-  submittedScenario = scenario.value
   const result = await call('send_message', {
-    lead: props.lead.name, channel: 'Voice', operation: 'Call', idempotency_key: key, scenario: scenario.value,
+    lead: props.lead.name, channel: 'Voice', operation: 'Call', idempotency_key: key, scenario: 'Connected',
     expected_endpoint: props.endpoint,
   }, true)
   record.value = { intent: result.name, state: result.state, lead: props.lead.name }
@@ -98,10 +87,6 @@ const cancel = perform(async () => {
   await call('cancel_intent', { name: record.value.intent }, true)
   await refresh(record.value.intent)
 })
-const resolve = status => perform(async () => {
-  await call('simulate_receipt', { name: record.value.intent, status }, true)
-  await refresh(record.value.intent)
-})()
 const inbound = action => perform(async () => {
   record.value = await call('calls.inbound_action', { name: record.value.call_log, action }, true)
   emit('changed')
@@ -131,7 +116,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <Dialog :open="true" :size="knowledgeLead ? '6xl' : '3xl'" :title="incoming && waiting ? 'Incoming simulated call' : record ? 'Call details' : 'Start a call simulation'" :dismissible="!busy" :show-close-button="!busy" @update:open="open => !open && emit('close')">
+  <Dialog :open="true" :size="knowledgeLead ? '6xl' : '3xl'" :title="incoming && waiting ? 'Incoming call' : record ? 'Call details' : 'Start a call'" :dismissible="!busy" :show-close-button="!busy" @update:open="open => !open && emit('close')">
     <div class="grid gap-3">
       <div class="call-banner">
         <Avatar :label="lead?.lead_name || record?.lead_name" size="lg" />
@@ -139,7 +124,6 @@ onUnmounted(() => {
           <div class="text-lg font-semibold">{{ lead?.lead_name || record?.lead_name }}</div>
           <div class="mt-1 text-sm">{{ record?.recipient || recipient || record?.route }}<span v-if="lead?.uc_programme"> · {{ lead.uc_programme }}</span></div>
         </div>
-        <Badge label="Simulation" theme="amber" />
       </div>
       <Alert v-if="error" :title="error" theme="red" role="alert" />
       <div v-if="knowledgeLead" class="lg:hidden">
@@ -161,7 +145,6 @@ onUnmounted(() => {
             <div v-if="record?.provider_id"><dt>Provider SID</dt><dd>{{ record.provider_id }}</dd></div>
           </dl>
           <template v-if="!record">
-            <label class="grid gap-2 text-sm font-medium">Simulated response<Select v-model="scenario" :options="options" /></label>
             <Alert v-if="blocked" :title="blocked" theme="amber" />
           </template>
           <template v-else>
@@ -171,20 +154,13 @@ onUnmounted(() => {
             </div>
             <p v-if="record.route" class="text-sm text-ink-gray-6">{{ record.route }}</p>
             <p v-if="record.reason && ['Unknown', 'Failed', 'Suppressed', 'Cancelled'].includes(record.state)" class="text-sm text-ink-gray-6">{{ record.reason }}</p>
-            <Button v-if="active" theme="red" variant="solid" icon-left="lucide-phone-off" :loading="busy" @click="end">End simulation</Button>
+            <Button v-if="active" theme="red" variant="solid" icon-left="lucide-phone-off" :loading="busy" @click="end">End call</Button>
             <div v-if="incoming && waiting" class="flex flex-wrap gap-2">
-              <Button variant="solid" icon-left="lucide-phone" :loading="busy" @click="inbound('Answer')">Answer simulation</Button>
+              <Button variant="solid" icon-left="lucide-phone" :loading="busy" @click="inbound('Answer')">Answer call</Button>
               <Button variant="outline" :disabled="busy" @click="inbound('Miss')">Mark missed</Button>
             </div>
             <Button v-else-if="waiting" variant="outline" icon-left="lucide-refresh-cw" :loading="busy" @click="sync">Refresh status</Button>
             <Button v-if="record.state === 'Queued'" variant="outline" :disabled="busy" @click="cancel">Cancel queued call</Button>
-            <div v-if="record.state === 'Unknown'" class="grid gap-2">
-              <span class="text-sm font-medium">Resolve the original request</span>
-              <div class="flex flex-wrap gap-2">
-              <Button v-if="manager" size="sm" variant="outline" :disabled="busy" @click="resolve('Completed')">Completed</Button>
-              <Button v-if="manager" size="sm" variant="outline" :disabled="busy" @click="resolve('Failed')">Failed</Button>
-              </div>
-            </div>
             <div class="grid gap-2 border-t border-outline-gray-1 pt-3">
               <h3 class="flex items-center gap-2 font-medium"><Icon name="lucide-headphones" class="size-4" />Recording</h3>
               <template v-if="record.recording === 'Ready'">
@@ -231,7 +207,7 @@ onUnmounted(() => {
     <template #actions>
       <div class="flex flex-wrap justify-end gap-2">
         <Button variant="outline" :disabled="busy" @click="emit('close')">{{ active || waiting || record?.state === 'Unknown' ? 'Minimize' : 'Close' }}</Button>
-        <Button v-if="!record" variant="solid" type="submit" form="call-console-form" :disabled="!!blocked" :loading="busy" icon-left="lucide-phone">Start simulation</Button>
+        <Button v-if="!record" variant="solid" type="submit" form="call-console-form" :disabled="!!blocked" :loading="busy" icon-left="lucide-phone">Start call</Button>
         <Button v-else-if="canWrap" variant="solid" type="submit" form="call-console-form" :disabled="!canSave" :loading="busy">Save call summary</Button>
       </div>
     </template>

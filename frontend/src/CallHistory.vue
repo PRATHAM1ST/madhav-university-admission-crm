@@ -3,8 +3,8 @@ import { computed, ref } from 'vue'
 import { Badge, Button, Icon, Select, TextInput } from 'frappe-ui'
 import { callDuration, date, tone } from './api'
 
-const props = defineProps({ items: { type: Array, required: true }, manager: Boolean })
-const emit = defineEmits(['open', 'inbound'])
+const props = defineProps({ items: { type: Array, required: true } })
+const emit = defineEmits(['open'])
 const filters = [
   { value: 'all', label: 'All calls', matches: () => true },
   { value: 'active', label: 'In progress', matches: row => ['Queued', 'Dispatching', 'Accepted', 'Ringing', 'In Progress'].includes(row.state) },
@@ -30,7 +30,6 @@ const rows = computed(() => props.items.filter(row => {
   <div class="mx-auto flex max-w-screen-xl flex-col gap-5">
     <header class="flex flex-wrap items-start justify-between gap-3">
       <div><h1 class="text-2xl font-semibold">Calls &amp; recordings</h1><p class="mt-1.5 text-ink-gray-6">Review recent calls, save counselling outcomes and listen to playback samples.</p></div>
-      <Button v-if="manager" variant="outline" icon-left="lucide-phone-incoming" @click="emit('inbound')">Simulate inbound call</Button>
     </header>
     <section class="grid grid-cols-1 gap-2 sm:grid-cols-3" aria-label="Recent call counts">
       <Button variant="ghost" v-for="metric in metrics" :key="metric.value" type="button" class="workspace-content-button call-metric" :aria-pressed="filter === metric.value" @click="filter = filter === metric.value ? 'all' : metric.value">

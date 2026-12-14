@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, provide, ref, shallowRef, toRef, watch } from 'vue'
-import { Avatar, Badge, Button, Icon, Popover } from 'frappe-ui'
+import { Avatar, Badge, Button, Icon, Popover, TabButtons } from 'frappe-ui'
 import { DockviewVue, themeLight } from 'dockview-vue'
 import 'dockview-vue/dist/styles/dockview.css'
 import LeadPanel from './LeadPanel.vue'
@@ -26,6 +26,7 @@ const desktopQuery = matchMedia('(min-width: 1000px)')
 const desktop = ref(desktopQuery.matches)
 const mobilePanel = ref('whatsapp')
 const mobileChannels = Object.fromEntries(Object.entries(panelTitles).filter(([id]) => id !== 'reference'))
+const mobileTabs = Object.entries(mobileChannels).map(([value, label]) => ({ value, label }))
 const view = shallowRef(null)
 const active = ref('')
 const isMaximized = ref(false)
@@ -220,9 +221,7 @@ function maximize() {
         </div>
         <DockviewVue v-if="desktop" class="lead-dock" :theme="themeLight" :disable-floating-groups="true" @ready="onReady" />
         <template v-else>
-          <div class="dock-mobile-tabs" role="group" aria-label="Communication channels">
-            <Button variant="ghost" v-for="(title, id) in mobileChannels" :key="id" :aria-pressed="mobilePanel === id" @click="mobilePanel = id">{{ title }}</Button>
-          </div>
+          <TabButtons v-model="mobilePanel" class="m-2" aria-label="Communication channels" :options="mobileTabs" />
           <div class="dock-mobile-content"><LeadPanel :panel="mobilePanel" /></div>
         </template>
       </section>

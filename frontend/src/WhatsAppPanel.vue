@@ -292,7 +292,7 @@ function submit() {
         <input ref="fileInput" type="file" class="hidden" accept="image/jpeg,image/png,application/pdf,video/mp4,audio/mp4,audio/mpeg,.m4a" @change="attach" />
         <Button v-if="canReply && !draft.template && !draft.attachment" type="button" size="sm" variant="ghost" icon="lucide-paperclip" aria-label="Attach file" title="Attach file" :loading="uploading" @click="fileInput?.click()" />
         <Button v-if="!draft.template" type="button" size="sm" variant="ghost" icon-left="lucide-file-text" @click="openTemplates">Templates</Button>
-        <Button v-if="canReply || endpoint?.mapping_status === 'Verified' || boot.is_manager" type="button" size="sm" variant="ghost" icon="lucide-ellipsis" aria-label="Message tools" title="Message tools" @click="dialog = 'options'" />
+        <Button v-if="(canReply && !draft.template && !draft.attachment) || (boot.is_manager && boot.mode === 'Dummy')" type="button" size="sm" variant="ghost" icon="lucide-ellipsis" aria-label="Message tools" title="Message tools" @click="dialog = 'options'" />
         <Button class="ml-auto" variant="solid" icon-left="lucide-send" type="submit" aria-label="Queue WhatsApp" :loading="sending" :disabled="!canSend">
           <span class="wa-send-long">Queue WhatsApp</span><span class="wa-send-short">Queue</span>
         </Button>
@@ -315,17 +315,14 @@ function submit() {
           <h4 class="mb-1 text-sm font-medium text-ink-gray-6">Quick replies</h4>
           <Button v-for="reply in quickReplies" :key="reply" variant="ghost" @click="addQuickReply(reply)">{{ reply }}</Button>
         </template>
-        <Button v-if="boot.is_manager && boot.mode === 'Dummy' && endpoint?.mapping_status === 'Verified'" variant="ghost" @click="runAction('incoming')">Simulate applicant reply</Button>
-        <Button v-if="boot.is_manager" variant="ghost" @click="dialog = 'review'">Review templates</Button>
+        <Button v-if="boot.is_manager && boot.mode === 'Dummy'" variant="ghost" @click="dialog = 'review'">Review templates</Button>
       </div>
       <WhatsAppTemplates v-else-if="dialog === 'review'" @changed="refreshTemplates" />
       <div v-else-if="dialog === 'message' && activeMessage" class="wa-action-list">
         <Button v-if="canRespondToMessage" variant="ghost" icon-left="lucide-reply" @click="quote(activeMessage)">Quote message</Button>
         <Button v-if="canRespondToMessage" variant="ghost" icon-left="lucide-smile-plus" @click="dialog = 'reaction'">React to message</Button>
         <Button variant="ghost" icon-left="lucide-copy" @click="copy(activeMessage.content); dialog = ''">Copy message</Button>
-        <Button v-if="boot.is_manager && boot.mode === 'Dummy' && activeMessage.state === 'Unknown'" variant="ghost" @click="runAction('receipt', { ...activeMessage, channel: 'WhatsApp' })">Resolve simulation</Button>
         <Button v-if="activeMessage.state === 'Queued'" variant="ghost" @click="runAction('cancel', activeMessage)">Cancel request</Button>
-        <Button v-if="boot.is_manager && boot.mode === 'Dummy' && activeMessage.state === 'Delivered'" variant="ghost" @click="runAction('read_receipt', activeMessage)">Simulate read</Button>
       </div>
       <div v-else-if="dialog === 'reaction' && canRespondToMessage" class="flex flex-wrap gap-2">
         <Button v-for="emoji in ['👍', '❤️', '😊', '🙏']" :key="emoji" :disabled="sending" variant="outline" @click="react(activeMessage, emoji)">{{ emoji }}</Button>

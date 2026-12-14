@@ -5,7 +5,7 @@ import uuid
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime
-from university_communications import activity, api, assignments, calls, campaigns, consent, native, sms, whatsapp, whatsapp_media
+from university_communications import activity, api, assignments, calls, campaigns, consent, diagnostics, native, sms, whatsapp, whatsapp_media
 from university_communications.dispatch import dispatch_intent, sweep
 from university_communications.events import apply_receipt, emit_dummy_receipt
 from university_communications.install import seed_configuration
@@ -97,6 +97,26 @@ class TestCommunications(FrappeTestCase):
         self.assertTrue(api.simulate_receipt(timeout, "Failed")["duplicate"])
         self.assertEqual(frappe.db.get_value("UC Provider Event", {"outbox": timeout}, "event_type"), "Reconciliation")
         self.assertEqual(frappe.db.count("UC Access Audit", {"target_name": timeout, "action": "Communication reconciled"}), 1)
+
+    def test_diagnostics_observe_queue_attempts_and_callbacks_with_manager_scope(self):
+        intent = self.send()["name"]
+        for user in (*self.users[:2], "Guest"):
+            frappe.set_user(user)
+            for endpoint, args in ((diagnostics.health, ()), (diagnostics.requests, ()), (diagnostics.lifecycle, (intent,))):
+                with self.assertRaises(frappe.PermissionError):
+                    endpoint(*args)
+        frappe.set_user(self.users[2])
+        account, = [row for row in diagnostics.health()["accounts"] if row.channel == "WhatsApp"]
+        self.assertGreaterEqual(account.queued, 1)
+        self.assertIn(intent, [row.name for row in diagnostics.requests()["items"]])
+        dispatch_intent(intent)
+        emit_dummy_receipt(intent)
+        detail = diagnostics.lifecycle(intent)
+        self.assertEqual(detail["state"], "Delivered")
+        self.assertEqual(detail["attempts"][0].outcome, "Accepted")
+        self.assertEqual({row.normalized_status for row in detail["events"]}, {"Sent", "Delivered"})
+        self.assertNotIn("content", detail)
+        self.assertNotIn("variables_json", detail)
 
     def test_whatsapp_signed_inbound_and_quoted_reply_are_lead_scoped(self):
         with self.assertRaises(frappe.PermissionError):
