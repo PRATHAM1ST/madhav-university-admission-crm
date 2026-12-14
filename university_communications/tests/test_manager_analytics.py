@@ -136,3 +136,6 @@ class TestManagerAnalytics(FrappeTestCase):
         frappe.set_user(manager)
         self.assertEqual(analytics.dashboard(**self.args)["admissions"]["total"], 1)
         self.assertEqual([row.lead for row in analytics.drilldown("total", **self.args)["items"]], [allowed])
+        self.assertEqual(api.overview()["total"], 1)
+        self.assertEqual(api.overview()["interested"], 1)
+        self.assertEqual(api.bootstrap()["programmes"], [frappe.db.get_value("CRM Lead", allowed, "uc_programme")])

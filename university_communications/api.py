@@ -9,7 +9,7 @@ from frappe.utils import cint, get_datetime, now_datetime
 from university_communications.demo import require_simulation, simulation_enabled
 from university_communications.domain import CHANNELS, LOST_REASONS, SCENARIOS, STAGES, VOICE_SCENARIOS, fingerprint, normalize_phone, render_template, sms_segments
 from university_communications.native import provider_tools
-from university_communications.permissions import require_staff, require_manager, require_lead, is_manager
+from university_communications.permissions import require_staff, require_manager, require_lead, is_manager, visible_lead_select
 from university_communications.policy import audit, current_endpoint, eligibility, endpoint_for, template_fingerprint
 
 LEAD_FIELDS = ["name", "first_name", "last_name", "lead_name", "email", "mobile_no", "lead_owner", "status", "uc_programme", "uc_cycle", "uc_city", "uc_stage", "uc_priority", "uc_next_follow_up", "uc_source_label", "uc_is_demo", "modified"]
@@ -48,7 +48,20 @@ def render_for_lead(template, lead):
 @frappe.whitelist()
 def bootstrap():
     require_staff()
-    return {"user": frappe.session.user, "full_name": frappe.db.get_value("User", frappe.session.user, "full_name"), "is_manager": is_manager(), "mode": "Dummy" if simulation_enabled() else "Disabled", "stages": STAGES, "lost_reasons": LOST_REASONS, "can_export": is_manager() and frappe.has_permission("CRM Lead", "export"), "site_timezone": frappe.db.get_single_value("System Settings", "time_zone"), "site": frappe.local.site, "realtime_port": cint(frappe.conf.get("uc_realtime_port")), "templates": approved_templates(), "provider_tools": provider_tools(), "programmes": sorted({x.uc_programme for x in frappe.get_list("CRM Lead", fields=["uc_programme"], limit_page_length=1000) if x.uc_programme})}
+    user = frappe.session.user
+    manager = is_manager()
+    programmes = frappe.get_list(
+        "CRM Lead", filters={"uc_programme": ["is", "set"]}, pluck="uc_programme",
+        group_by="uc_programme", order_by="uc_programme asc", limit_page_length=1000,
+    )
+    return {
+        "user": user, "full_name": frappe.db.get_value("User", user, "full_name"), "is_manager": manager,
+        "mode": "Dummy" if simulation_enabled() else "Disabled", "stages": STAGES, "lost_reasons": LOST_REASONS,
+        "can_export": manager and frappe.has_permission("CRM Lead", "export"),
+        "site_timezone": frappe.db.get_single_value("System Settings", "time_zone"), "site": frappe.local.site,
+        "realtime_port": cint(frappe.conf.get("uc_realtime_port")), "templates": approved_templates(),
+        "provider_tools": provider_tools(), "programmes": programmes,
+    }
 
 
 @frappe.whitelist()
@@ -91,10 +104,17 @@ def list_leads(search="", stage="", priority="", offset=0, followups=0, assignme
 @frappe.whitelist()
 def overview():
     require_staff()
-    # All counts use permission-filtered SQL, rather than the browser's loaded page.
-    leads = frappe.get_list("CRM Lead", fields=["name", "uc_stage", "uc_priority", "uc_next_follow_up"], limit_page_length=10000)
-    today = now_datetime().date()
-    return {"total": len(leads), "interested": sum(x.uc_stage == "Interested" for x in leads), "applications": sum(x.uc_stage == "Application" for x in leads), "follow_ups": sum(bool(x.uc_next_follow_up and get_datetime(x.uc_next_follow_up).date() <= today) for x in leads), "high_priority": sum(x.uc_priority == "High" for x in leads), "capped": len(leads) == 10000}
+    visible = visible_lead_select(["name", "uc_stage", "uc_priority", "uc_next_follow_up"])
+    tomorrow = now_datetime().date() + timedelta(days=1)
+    totals, = frappe.db.sql(f"""
+        select count(*) as total,
+               count(case when uc_stage='Interested' then 1 end) as interested,
+               count(case when uc_stage='Application' then 1 end) as applications,
+               count(case when uc_next_follow_up < %(tomorrow)s then 1 end) as follow_ups,
+               count(case when uc_priority='High' then 1 end) as `high_priority`
+        from ({visible}) visible
+    """, {"tomorrow": tomorrow}, as_dict=True)
+    return {**totals, "capped": False}
 
 
 @frappe.whitelist()

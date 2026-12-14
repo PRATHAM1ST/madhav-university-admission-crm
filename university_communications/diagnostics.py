@@ -9,7 +9,7 @@ from frappe.utils.scheduler import is_scheduler_inactive
 from redis.exceptions import RedisError
 
 from university_communications.demo import simulation_enabled
-from university_communications.permissions import require_lead, require_manager
+from university_communications.permissions import require_lead, require_manager, visible_lead_select
 from university_communications.providers import get_provider
 
 
@@ -76,15 +76,13 @@ def health():
 def requests(offset=0, issue_only=0):
     require_manager()
     # The native CRM predicate includes role permissions and individual User Permissions.
-    visible = frappe.get_list("CRM Lead", fields=["name"], limit_page_length=0, order_by="", run=False)
-    if not isinstance(visible, str):
-        frappe.throw("Enquiry read permission is required.", frappe.PermissionError)
+    visible = visible_lead_select(["name"])
     rows = frappe.db.sql(f"""
         select o.name, o.lead, o.channel, o.state, o.operation, o.creation, o.modified,
                (select max(e.occurred_at) from `tabUC Provider Event` e
                 where e.outbox=o.name and e.event_type='Status') as last_callback
         from `tabUC Outbox` o
-        join ({visible.replace("%", "%%")}) visible on visible.name=o.lead
+        join ({visible}) visible on visible.name=o.lead
         where (%(issues)s=0 or o.state in ('Failed','Unknown','Suppressed'))
         order by o.creation desc, o.name desc
         limit %(limit)s offset %(offset)s

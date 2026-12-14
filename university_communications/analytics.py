@@ -5,7 +5,7 @@ import frappe
 from frappe.utils import cint, get_system_timezone, now_datetime
 
 from university_communications.api import checked_text
-from university_communications.permissions import require_manager
+from university_communications.permissions import require_manager, visible_lead_select
 from university_communications.performance import period, team
 
 
@@ -41,11 +41,7 @@ def _scope(start, end, programme, intake, counsellor, source, campus, team_filte
             frappe.throw(f"{key.capitalize()} is not configured for admissions.")
 
     # Compose Frappe's permission-filtered lead query so aggregate counts and lists share the same boundary.
-    visible = frappe.get_list("CRM Lead", fields=["name", "lead_name", "lead_owner", "uc_stage", "creation", *fields.values()],
-                              limit_page_length=0, order_by="", run=False)
-    if not isinstance(visible, str):
-        frappe.throw("Enquiry read permission is required.", frappe.PermissionError)
-    visible = visible.replace("%", "%%")
+    visible = visible_lead_select(["name", "lead_name", "lead_owner", "uc_stage", "creation", *fields.values()])
     where = " and ".join(f"`{field}`=%({key})s" for key, field in fields.items() if params[key]) or "1=1"
     base = f"with visible as ({visible}), leads as (select * from visible where {where})"
     return base, fields, params, first, last

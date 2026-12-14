@@ -67,6 +67,7 @@ def after_migrate():
         ("CRM Lead", ["lead_owner", "uc_stage"]),
         ("Notification Log", ["for_user", "app", "creation"]),
         ("UC Outbox", ["requested_by", "creation"]),
+        ("UC Provider Event", ["outbox", "occurred_at"]),
         ("CRM Call Log", ["receiver", "start_time"]),
         ("ToDo", ["uc_completed_by", "uc_completed_at"]),
         ("UC Access Audit", ["actor", "occurred_at"]),

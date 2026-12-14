@@ -39,6 +39,14 @@ def require_lead(name, *, write=False, for_update=False):
     return doc
 
 
+def visible_lead_select(fields):
+    """Compose a permission-filtered Frappe query into a parameterized SQL statement."""
+    query = frappe.get_list("CRM Lead", fields=fields, limit_page_length=0, order_by="", run=False)
+    if not isinstance(query, str):
+        frappe.throw("Enquiry read permission is required.", frappe.PermissionError)
+    return query.replace("%", "%%")
+
+
 def lead_query(user=None):
     user = user or frappe.session.user
     if is_manager(user):
