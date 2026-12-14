@@ -2,18 +2,15 @@
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  Alert, Avatar, Badge, Button, Dialog, FrappeUIProvider, Icon, Select,
+  Alert, Avatar, Badge, Button, Dialog, Dropdown, FrappeUIProvider, Icon, Select, TextInput,
   Sidebar, SidebarItem, SidebarLabel, Spinner,
 } from 'frappe-ui'
 import LeadTable from './LeadTable.vue'
 import LeadsPage from './LeadsPage.vue'
 import CounsellorDashboard from './CounsellorDashboard.vue'
-import CallConsole from './CallConsole.vue'
 import CallHistory from './CallHistory.vue'
 import DistributionDialog from './DistributionDialog.vue'
-import PerformanceView from './PerformanceView.vue'
 import NotificationCenter from './NotificationCenter.vue'
-import ReferencePanel from './ReferencePanel.vue'
 import WorkspaceDialog from './WorkspaceDialog.vue'
 import WorkspaceErrorBoundary from './WorkspaceErrorBoundary.vue'
 import ConversationsPage from './ConversationsPage.vue'
@@ -25,6 +22,9 @@ import { startWorkspaceRealtime } from './workspaceRealtime'
 import { callDrafts, drafts } from './leadWorkspace'
 
 const LeadDetail = defineAsyncComponent(() => import('./LeadDetail.vue'))
+const CallConsole = defineAsyncComponent(() => import('./CallConsole.vue'))
+const ReferencePanel = defineAsyncComponent(() => import('./ReferencePanel.vue'))
+const PerformanceView = defineAsyncComponent(() => import('./PerformanceView.vue'))
 const ManagerDashboard = defineAsyncComponent(() => import('./ManagerDashboard.vue'))
 const CampaignsPage = defineAsyncComponent(() => import('./CampaignsPage.vue'))
 const ProvidersPage = defineAsyncComponent(() => import('./ProvidersPage.vue'))
@@ -40,6 +40,8 @@ const error = ref('')
 const feedback = ref(null)
 const modal = ref(null)
 const menu = ref(false)
+const searchOpen = ref(false)
+const searchText = ref('')
 const data = ref(null)
 const leadListRevision = ref(0)
 const productivityRevision = ref(0)
@@ -62,6 +64,10 @@ const availableNav = computed(() => navigation
   .map(item => item[0] === 'performance' ? [item[0], boot.value?.is_manager ? 'Team performance' : 'My performance', item[2]] : item))
 const pageTitle = computed(() => page.value === 'lead' ? data.value?.lead?.lead_name || 'Enquiry' : availableNav.value.find(x => x[0] === page.value)?.[1] || (page.value === 'task' ? 'Follow-up' : 'Leads'))
 const rows = computed(() => data.value?.items || [])
+const profileOptions = [
+  { label: 'My Frappe profile', icon: 'lucide-user', onClick: () => { location.href = '/app/user/' + encodeURIComponent(boot.value.user) } },
+  { label: 'Sign out', icon: 'lucide-log-out', onClick: signOut },
+]
 let pageRequest
 let feedbackTimer
 let pollTimer
@@ -84,6 +90,13 @@ function go(destination) {
 
 function openLeadPanel({ lead, panel }) {
   go({ name: 'lead', params: { id: lead }, query: { panel } })
+}
+
+function searchEnquiries() {
+  const search = searchText.value.trim()
+  if (!search) return
+  searchOpen.value = false
+  return go({ name: 'leads', query: { search } })
 }
 
 function focusWorkspace() {
@@ -434,7 +447,7 @@ async function signOut() {
         <Sidebar class="bg-surface-gray-1">
           <Button variant="ghost" class="workspace-content-button m-2 !h-auto !justify-start gap-2.5 p-2 text-left" @click="go('leads')">
             <img class="size-8 shrink-0" :src="'/assets/university_communications/images/mark.svg'" alt="" />
-            <span><span class="block whitespace-nowrap text-base font-semibold">Admissions Connect</span><span class="mt-0.5 block text-sm text-ink-gray-6">Admissions workspace</span></span>
+            <span><span class="block whitespace-nowrap text-base font-semibold">Admissions Connect</span><span class="mt-0.5 block text-sm text-ink-gray-6">Madhav University</span></span>
           </Button>
           <nav class="flex-1 overflow-auto px-2" aria-label="Admissions pages">
             <SidebarLabel>Workspace</SidebarLabel>
@@ -442,8 +455,19 @@ async function signOut() {
             <SidebarLabel class="mt-3">Frappe</SidebarLabel>
             <SidebarItem label="Open CRM" icon="lucide-external-link" href="/crm" />
           </nav>
-          <div class="mx-2 my-2 flex items-center gap-2 border-t border-outline-gray-2 p-2 pt-3">
-            <Avatar :label="boot.full_name" size="md" /><div class="min-w-0 flex-1"><div class="truncate font-medium">{{ boot.full_name }}</div><div class="mt-0.5 truncate text-sm text-ink-gray-6">{{ boot.is_manager ? 'Admissions manager' : 'Counsellor' }}</div></div><Button variant="ghost" icon="lucide-log-out" aria-label="Sign out" @click="signOut" />
+          <div class="mx-2 my-2 border-t border-outline-gray-2 pt-2">
+            <Dropdown :options="profileOptions" side="top" align="start">
+              <template #trigger>
+                <Button variant="ghost" class="workspace-content-button !h-auto w-full !justify-start gap-2 p-2 text-left" aria-label="Profile menu">
+                  <Avatar :label="boot.full_name" size="md" />
+                  <span class="min-w-0 flex-1">
+                    <span class="block truncate font-medium">{{ boot.full_name }}</span>
+                    <span class="mt-0.5 block truncate text-sm text-ink-gray-6">{{ boot.is_manager ? 'Admissions manager' : 'Counsellor' }}</span>
+                  </span>
+                  <Icon class="size-4 shrink-0 text-ink-gray-6" name="lucide-chevrons-up-down" />
+                </Button>
+              </template>
+            </Dropdown>
           </div>
         </Sidebar>
       </aside>
@@ -453,6 +477,7 @@ async function signOut() {
           <div class="flex items-center gap-2">
             <Button v-if="activeVoice?.record" variant="outline" :icon-left="activeVoice.record.direction === 'Incoming' ? 'lucide-phone-incoming' : 'lucide-phone'" @click="openCall(activeVoice.record)">{{ activeVoice.record.state === 'Unknown' ? 'Call awaiting review' : 'Active call' }} · {{ activeVoice.record.lead_name }}</Button>
             <Badge v-if="boot.mode === 'Dummy'" label="Demo mode" theme="amber" />
+            <Button icon="lucide-search" variant="ghost" aria-label="Find an enquiry" @click="searchText = ''; searchOpen = true" />
             <NotificationCenter :revision="notificationRevision" @open="go" />
             <Button icon="lucide-refresh-cw" variant="ghost" aria-label="Refresh workspace" @click="refreshWorkspace(new Set(['all']))" />
           </div>
@@ -495,6 +520,14 @@ async function signOut() {
       </div>
     </div>
     <Dialog v-model:open="menu" title="Workspace"><div class="flex flex-col gap-1"><SidebarItem v-for="[id, label, icon] in availableNav" :key="id" :label="label" :icon="icon" :active="page === id" @click="go(id)" /><SidebarItem label="Open Frappe CRM" icon="lucide-external-link" href="/crm" /><SidebarItem label="Sign out" icon="lucide-log-out" @click="signOut" /></div></Dialog>
+    <Dialog v-model:open="searchOpen" title="Find an enquiry">
+      <form id="workspace-search" @submit.prevent="searchEnquiries">
+        <TextInput v-model="searchText" type="search" label="Applicant, programme or phone" maxlength="120" />
+      </form>
+      <template #actions>
+        <Button variant="solid" type="submit" form="workspace-search" :disabled="!searchText.trim()">Search enquiries</Button>
+      </template>
+    </Dialog>
     <WorkspaceDialog :dialog="modal" @close="modal = null" @saved="modal = null" />
     <DistributionDialog v-if="distribution" :leads="distribution" @close="distribution = null" @distributed="distributed" />
     <CallConsole v-if="consoleCall" :key="consoleCall.initial?.id || consoleCall.lead?.name" v-bind="consoleCall" @close="consoleCall = null" @changed="callChanged" @shared="refreshCommunication" />
