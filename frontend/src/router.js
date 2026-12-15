@@ -12,6 +12,7 @@ export const navigation = [
   ['campaigns', 'Campaigns', 'lucide-send', true],
   ['workflow', 'Workflow', 'lucide-workflow'],
   ['providers', 'Integration diagnostics', 'lucide-settings-2', true],
+  ['developer', 'Developer reference', 'lucide-code-xml', true],
 ]
 
 // The workspace shell stays mounted to retain the call console and session drafts.
@@ -21,6 +22,7 @@ const routes = navigation.map(([name, , , manager]) => ({
   meta: { manager },
 }))
 routes.push(
+  { name: 'search', path: '/search' },
   { name: 'lead', path: '/lead/:id' },
   { name: 'task', path: '/task/:id' },
   { name: 'campaign', path: '/campaign/:id', meta: { manager: true } },

@@ -153,6 +153,13 @@ def reviews(counsellor=None):
 
 @frappe.whitelist(methods=["POST"])
 def save_review(counsellor, kind, category, title, feedback, start, end, visibility="Managers only"):
+    """Save feedback, recognition, or a performance flag for a counsellor.
+
+    :param kind: Type of review being recorded.
+    :example kind: "Feedback"
+    :choices kind: ["Feedback", "Recognition", "Flag"]
+    :choices visibility: ["Managers only", "Shared"]
+    """
     require_manager()
     subject = require_subject(counsellor)
     first, last = period(start, end)

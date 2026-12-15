@@ -58,6 +58,12 @@ def whatsapp_context(lead):
 
 @frappe.whitelist()
 def library(lead=None, programme=None, search="", kind="", offset=0, manage=0):
+    """Browse programmes and counsellor resources.
+
+    :param kind: Filter by a resource type, such as Admissions guide, Brochure, or FAQ.
+    :example kind: "Admissions guide"
+    :sample: {"kind": "Admissions guide"}
+    """
     require_staff()
     manage = cint(manage) == 1
     if manage:
@@ -122,6 +128,12 @@ def checked_url(value):
 
 @frappe.whitelist(methods=["POST"])
 def save_programme(title, degree, subject, overview="", active=1, name=None):
+    """Create or update a programme in the catalogue.
+
+    :param name: Programme catalogue record ID when updating an existing programme.
+    :example name: "UC-PROGRAMME-DEMO-0001"
+    :sample: {"title": "B.Tech Computer Science"}
+    """
     require_manager()
     values = {
         "title": checked_text(title, "Display name", 120), "degree": checked_text(degree, "Degree", 100),
@@ -150,6 +162,15 @@ def set_interest(lead, programme):
 
 @frappe.whitelist(methods=["POST"])
 def save_resource(title, kind, body="", *, programme=None, state="Draft", shareable=0, share_text="", url=None, name=None):
+    """Create or update a counsellor reference resource.
+
+    :param name: Reference resource ID when updating an existing resource.
+    :example name: "UC-RESOURCE-DEMO-0001"
+    :param kind: Resource type, such as Admissions guide, Brochure, or FAQ.
+    :example kind: "Admissions guide"
+    :choices state: ["Draft", "Published", "Archived"]
+    :sample: {"kind": "Admissions guide", "body": "Bring a copy of your application."}
+    """
     require_manager()
     if kind not in KINDS or state not in STATES:
         frappe.throw("Choose a valid resource type and publication state.")
@@ -191,6 +212,11 @@ def notes(programme="", search="", offset=0, archived=0):
 
 @frappe.whitelist(methods=["POST"])
 def save_note(title, body, programme=None, archived=0, name=None):
+    """Save a personal reference note for the signed-in user.
+
+    :param name: Personal note record ID when editing an existing note.
+    :example name: "UC-NOTE-DEMO-0001"
+    """
     require_staff()
     doc = frappe.get_doc("UC Personal Reference Note", name, for_update=True) if name else frappe.new_doc("UC Personal Reference Note")
     if name and doc.owner != frappe.session.user:

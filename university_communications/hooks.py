@@ -16,6 +16,7 @@ override_doctype_class = {
 }
 scheduler_events = {"cron": {"* * * * *": [
     "university_communications.dispatch.sweep",
+    "university_communications.calls.sweep_waiting",
     "university_communications.campaigns.sweep_scheduled",
     "university_communications.notifications.sweep_reminders",
 ]}}

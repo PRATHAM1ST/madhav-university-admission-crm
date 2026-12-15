@@ -1,23 +1,26 @@
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Alert, Button, DatePicker, Select, Spinner } from 'frappe-ui'
 import { call, callDuration } from './api'
 
 const props = defineProps({ revision: Number })
 const emit = defineEmits(['open-lead'])
+const route = useRoute()
+const router = useRouter()
 const report = ref(null)
 const selected = ref({})
 const applied = ref({})
-const detail = ref(null)
+const detail = ref({ title: 'Enquiries', metric: 'total', value: '', offset: 0, items: [], busy: true })
 const detailHeading = ref(null)
 const busy = ref(false)
 const error = ref('')
 const showDefinitions = ref(false)
 let dashboardRequest = 0
 let drillRequest = 0
-let drillTrigger
 
 const fields = { programme: 'Programme', intake: 'Admission intake', counsellor: 'Counsellor', source: 'Enquiry source', campus: 'Campus', team: 'Team' }
+const filterKeys = ['start', 'end', ...Object.keys(fields), 'stage', 'channel']
 const admissions = [
   ['total', 'Total enquiries'], ['new', 'New enquiries'], ['assigned', 'Assigned leads'], ['unassigned', 'Unassigned leads'],
   ['contacted', 'Contacted applicants'], ['interested', 'Interested applicants'], ['started', 'Applications started'],
@@ -32,9 +35,23 @@ const operations = [
 const breakdowns = [
   ['programme', 'Programme-wise enquiries'], ['source', 'Enquiry sources'], ['stage', 'Stage distribution'], ['ageing', 'Overdue follow-up ageing'],
 ]
+const resultLabels = Object.fromEntries([
+  ...admissions, ...operations, ...breakdowns, ['channel', 'Channel activity'], ['enquiry_day', 'Daily enquiries'],
+  ['communication_day', 'Daily communications'], ['counsellor_reached', 'Applicants reached'], ['followups_due', 'Due follow-ups'],
+  ['campaign_eligible', 'Eligible recipients'], ['campaign_excluded', 'Excluded recipients'],
+  ['campaign_attempts', 'Campaign attempts'], ['campaign_delivered', 'Delivered campaign messages'],
+  ['campaign_failed', 'Failed campaign messages'], ['campaign_unresolved', 'Unresolved campaign messages'],
+])
 const ages = ['Under 24 hours', '1–2 days', '3–6 days', '7+ days']
 const communicationSeries = [ ['calls', 'Calls'], ['whatsapp', 'WhatsApp'], ['sms', 'SMS'] ]
 const filterEntries = computed(() => Object.entries(fields).filter(([key]) => !['campus', 'team'].includes(key) || report.value?.options[key]?.length))
+const chips = computed(() => [
+  ...Object.keys(fields).filter(key => applied.value[key]).map(key => ({
+    key, label: `${fields[key]} · ${report.value?.options[key]?.find(item => item.name === applied.value[key])?.label || applied.value[key]}`,
+  })),
+  ...['stage', 'channel'].filter(key => applied.value[key]).map(key => ({ key, label: applied.value[key] })),
+  ...(route.query.start || route.query.end ? [{ key: 'dates', label: `${siteDate(applied.value.start)} – ${siteDate(applied.value.end)}` }] : []),
+])
 const funnel = computed(() => admissions.filter(([key]) => ['total', 'contacted', 'interested', 'started', 'admitted'].includes(key)))
 const trend = computed(() => report.value?.trend || [])
 const teamMaximum = computed(() => Math.max(1, ...(report.value?.counsellors || []).map(row => Number(row.contacted))))
@@ -81,10 +98,24 @@ function operationNote(key) {
   return ''
 }
 
-function closeDetail(restoreFocus = true) {
-  drillRequest++
-  detail.value = null
-  if (restoreFocus) drillTrigger?.focus()
+function routeFilters() {
+  return Object.fromEntries(filterKeys.filter(key => typeof route.query[key] === 'string').map(key => [key, route.query[key]]))
+}
+
+function apply(filters = {}, metric, value) {
+  const query = Object.fromEntries(filterKeys.filter(key => filters[key]).map(key => [key, filters[key]]))
+  if (metric && metric !== 'total') query.metric = metric
+  if (value) query.value = value
+  return router.push({ name: 'analytics', query })
+}
+
+function removeFilter(key) {
+  const filters = routeFilters()
+  if (key === 'dates') { delete filters.start; delete filters.end }
+  else delete filters[key]
+  const { metric, value } = detail.value
+  const clearsMetric = key === metric || (key === 'dates' && ['enquiry_day', 'communication_day'].includes(metric))
+  apply(filters, clearsMetric ? 'total' : metric, clearsMetric ? '' : value)
 }
 
 async function load(filters = {}, { quiet = false } = {}) {
@@ -92,7 +123,7 @@ async function load(filters = {}, { quiet = false } = {}) {
   const id = ++dashboardRequest
   const requested = { ...filters }
   if (!quiet) {
-    closeDetail(false)
+    drillRequest++
     busy.value = true
     error.value = ''
   }
@@ -102,6 +133,9 @@ async function load(filters = {}, { quiet = false } = {}) {
     applied.value = { ...requested, start: result.start, end: result.end }
     if (!quiet) selected.value = { ...Object.fromEntries(Object.keys(fields).map(key => [key, ''])), ...applied.value }
     report.value = result
+    const metric = Object.hasOwn(resultLabels, route.query.metric) ? route.query.metric : 'total'
+    const filterValue = typeof route.query.value === 'string' ? route.query.value : ''
+    await fetchResults(metric, filterValue, quiet ? detail.value.offset : 0)
   } catch (err) {
     if (id === dashboardRequest && !quiet) error.value = err.message
   } finally {
@@ -109,16 +143,10 @@ async function load(filters = {}, { quiet = false } = {}) {
   }
 }
 
-async function showList(metric, title, value = '', filters = {}, offset = 0) {
-  if (busy.value) return
+async function fetchResults(metric, value = '', offset = 0) {
   const id = ++drillRequest
-  const query = { ...applied.value, ...filters, metric, value, offset }
-  const changingMetric = !detail.value || detail.value.metric !== metric || detail.value.value !== value
-  if (changingMetric) drillTrigger = document.activeElement
-  detail.value = { metric, title, value, filters, offset, busy: true }
-  await nextTick()
-  detailHeading.value?.focus({ preventScroll: true })
-  detailHeading.value?.scrollIntoView({ block: 'nearest' })
+  const query = { ...applied.value, metric, value, offset }
+  detail.value = { metric, title: resultLabels[metric], value, offset, busy: true }
   try {
     if (id !== drillRequest) return
     const result = await call('analytics.drilldown', query)
@@ -128,17 +156,28 @@ async function showList(metric, title, value = '', filters = {}, offset = 0) {
   }
 }
 
+async function showList(metric, _title, value = '', filters = {}) {
+  if (busy.value) return
+  const next = { ...routeFilters(), ...filters }
+  if (['programme', 'source', 'stage', 'channel'].includes(metric) && value) next[metric] = value
+  if (['enquiry_day', 'communication_day'].includes(metric)) { next.start = value; next.end = value }
+  await apply(next, metric, value)
+  await nextTick()
+  detailHeading.value?.focus({ preventScroll: true })
+  detailHeading.value?.scrollIntoView({ block: 'nearest' })
+}
+
 function changePage(direction) {
-  const { metric, title, value, filters, offset } = detail.value
-  showList(metric, title, value, filters, offset + direction * 30)
+  const { metric, value, offset } = detail.value
+  fetchResults(metric, value, offset + direction * 30)
 }
 
 function showMember(member, metric, label) {
   showList(metric, `${member.label} · ${label}`, '', { counsellor: member.name })
 }
 
-watch(() => props.revision, () => load(applied.value, { quiet: true }))
-onMounted(() => load())
+watch(() => props.revision, () => load(routeFilters(), { quiet: true }))
+watch(() => route.query, () => load(routeFilters()), { immediate: true })
 </script>
 
 <template>
@@ -158,25 +197,29 @@ onMounted(() => load())
     <div v-if="busy && !report" class="grid place-items-center py-20" role="status" aria-label="Loading dashboard"><Spinner class="size-5" /></div>
 
     <template v-if="report">
-      <form class="performance-panel dashboard-filters" aria-label="Dashboard filters" @submit.prevent="load(selected)">
+      <form class="performance-panel dashboard-filters" aria-label="Dashboard filters" @submit.prevent="apply(selected, detail.metric, detail.value)">
         <DatePicker v-model="selected.start" label="From" required class="min-w-0" />
         <DatePicker v-model="selected.end" label="To" required class="min-w-0" />
         <Select v-for="[field, label] in filterEntries" :key="field" v-model="selected[field]" :label="label" class="min-w-0"
           :options="[{ value: '', label: 'All' }, ...report.options[field].map(option => ({ value: option.name || option, label: option.label || option }))]" />
         <Button variant="solid" type="submit" :loading="busy">Apply filters</Button>
-        <Button variant="outline" :disabled="busy" @click="load()">Reset</Button>
+        <Button variant="outline" :disabled="busy" @click="apply()">Reset</Button>
       </form>
+      <div v-if="chips.length" class="flex flex-wrap items-center gap-2" aria-label="Applied filters">
+        <Button v-for="chip in chips" :key="chip.key" size="sm" variant="outline" icon-right="lucide-x"
+          :aria-label="`Remove filter ${chip.label}`" @click="removeFilter(chip.key)">{{ chip.label }}</Button>
+      </div>
 
-      <section v-if="detail" class="performance-panel detail-panel" aria-labelledby="dashboard-list-title" @keydown.esc.stop="closeDetail()">
+      <section class="performance-panel detail-panel" aria-labelledby="dashboard-list-title">
         <div class="panel-heading">
           <h2 id="dashboard-list-title" ref="detailHeading" tabindex="-1">{{ detail.title }}</h2>
-          <Button variant="outline" @click="closeDetail()">Close list</Button>
+          <Button v-if="detail.metric !== 'total'" variant="outline" @click="apply(routeFilters())">All matching enquiries</Button>
         </div>
         <p v-if="detail.busy" class="dashboard-empty" role="status">Loading records…</p>
         <Alert v-else-if="detail.error" :title="detail.error" theme="red" />
         <p v-else-if="!detail.items.length" class="dashboard-empty">No records match these filters.</p>
         <template v-else>
-          <div class="workspace-table">
+          <div class="workspace-table dashboard-results" tabindex="0" aria-label="Scrollable matching records">
             <table aria-labelledby="dashboard-list-title">
               <thead><tr><th>Enquiry</th><th>Programme</th><th>Status</th><th>Recorded</th></tr></thead>
               <tbody>
@@ -200,7 +243,7 @@ onMounted(() => load())
           <h2 id="dashboard-admissions">Admissions</h2>
           <span class="text-sm text-ink-gray-6">{{ siteDate(report.start) }} – {{ siteDate(report.end) }}</span>
         </div>
-        <div class="metric-grid">
+        <div class="metric-grid metric-grid-admissions">
           <Button variant="ghost" v-for="[key, label, unit] in admissions" :key="key" type="button" class="workspace-content-button metric-card" @click="showList(key, label)">
             <span>{{ label }}</span><strong>{{ display(report.admissions[key], unit) }}</strong>
           </Button>
@@ -343,9 +386,25 @@ onMounted(() => load())
 .dashboard-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
 .panel-heading { @apply mb-3 flex flex-wrap items-center justify-between gap-2; }
 .panel-heading h2 { @apply text-lg font-semibold; }
-.metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .65rem; }
-.metric-card { @apply !flex !h-auto min-h-24 flex-col !items-start !justify-start !whitespace-normal gap-2 rounded-8 border border-outline-gray-2 bg-surface-base p-3 text-left text-sm; }
-.metric-card > span:not(.truncate), .metric-card small { @apply text-ink-gray-6; }
+.manager-dashboard { container-type: inline-size; }
+.metric-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+@container (min-width: 18rem) {
+  .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 34rem) {
+  .metric-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (min-width: 56rem) {
+  .metric-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .metric-grid-admissions { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+.metric-card { @apply !flex !h-auto min-h-24 min-w-0 flex-col !items-start !justify-start !whitespace-normal gap-2 rounded-8 border border-outline-gray-2 bg-surface-base !p-3 text-left text-sm; }
+.metric-card span:not(.truncate), .metric-card small {
+  @apply text-ink-gray-6;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
 .metric-card strong { @apply text-xl font-semibold tabular-nums; }
 .metric-card small { margin-top: auto; }
 .metric-card:hover, .chart-row:hover, .day-button:hover { @apply border-outline-blue-3 bg-surface-blue-2; }
@@ -370,6 +429,8 @@ onMounted(() => load())
 .chart-legend i { @apply size-2 rounded-2; }
 .dashboard-empty { @apply py-2 text-sm text-ink-gray-6; }
 .detail-panel { @apply border-outline-blue-3; }
+.dashboard-results { max-height: 15rem; }
+.dashboard-results th { position: sticky; top: 0; z-index: 1; }
 .list-link { @apply !h-auto !px-0 rounded-4 text-ink-blue-link underline underline-offset-2; text-decoration-color: var(--outline-blue-3); }
 .dashboard-definitions dl { @apply mt-4 grid gap-y-1 text-sm; }
 .dashboard-definitions dt { @apply font-medium; }

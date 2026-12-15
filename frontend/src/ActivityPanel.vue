@@ -1,15 +1,20 @@
 <script setup>
-import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Badge, Button, DatePicker, Icon, Popover, Select, TextInput } from 'frappe-ui'
 import { call, date, plain } from './api'
 import { workspaceContext } from './leadWorkspace'
 
 const { detail, action, openPanel } = inject(workspaceContext)
+const route = useRoute()
+const router = useRouter()
+const focused = computed(() => typeof route.query.activity === 'string' ? route.query.activity : '')
+const resultEntry = ref(null)
 const kinds = {
   WhatsApp: ['lucide-message-circle', 'whatsapp'], SMS: ['lucide-message-square', 'sms'], Call: ['lucide-phone', 'calling'],
   Note: ['lucide-sticky-note', 'notes'], Task: ['lucide-calendar-check', 'tasks'], Assignment: ['lucide-user-round', 'applicant'],
   Consent: ['lucide-shield-check', 'applicant'], Stage: ['lucide-signpost', 'applicant'], Campaign: ['lucide-send', null],
-  'Provider event': ['lucide-activity', null],
+  'Provider event': ['lucide-activity', null], Email: ['lucide-mail', null],
 }
 const kind = ref('')
 const actor = ref('')
@@ -21,7 +26,7 @@ const visibleLimit = ref(6)
 const busy = ref(false)
 const error = ref('')
 const revision = computed(() => JSON.stringify([
-  detail.value.lead.modified, detail.value.endpoints.map(row => [row.mapping_status, row.consent?.occurred_at]),
+  focused.value, detail.value.lead.modified, detail.value.endpoints.map(row => [row.mapping_status, row.consent?.occurred_at]),
   ...detail.value.outbox.map(row => [row.name, row.state]), ...detail.value.incoming.map(row => row.name),
   ...detail.value.notes.map(row => row.name), ...detail.value.tasks.map(row => row.name),
   ...detail.value.calls.items.map(row => [row.id, row.state, row.outcome]),
@@ -29,16 +34,22 @@ const revision = computed(() => JSON.stringify([
 let request = 0
 let timer
 
-async function load(more = false) {
+async function load(more = false, jump = false) {
   const current = ++request
   busy.value = true
   error.value = ''
   try {
-    const result = await call('activity.timeline', { lead: detail.value.lead.name, kind: kind.value, actor: actor.value,
-      start: start.value, end: end.value, before: more ? cursor.value : '' })
+    const result = await call('activity.timeline', { lead: detail.value.lead.name,
+      ...(focused.value ? { focus: focused.value } : { kind: kind.value, actor: actor.value, start: start.value, end: end.value }),
+      before: more ? cursor.value : '' })
     if (request !== current) return
     rows.value = more ? [...rows.value, ...result.items] : result.items
     cursor.value = result.before
+    if (jump && result.items.length) {
+      await nextTick()
+      resultEntry.value?.querySelector('li')?.focus({ preventScroll: true })
+      resultEntry.value?.scrollIntoView({ block: 'center' })
+    }
   } catch (err) {
     if (request === current) error.value = err.message
   } finally {
@@ -51,7 +62,8 @@ async function showMore() {
   visibleLimit.value += 6
 }
 
-watch(revision, () => load(), { immediate: true })
+watch(revision, () => load())
+watch(focused, (value) => load(false, !!value), { immediate: true })
 watch([kind, actor, start, end], () => {
   request++
   visibleLimit.value = 6
@@ -86,11 +98,20 @@ function linkLabel(row) {
   if (row.kind === 'Provider event') return 'Open communication'
   return `Open ${row.kind.toLowerCase()}`
 }
+
+function clearFocused() {
+  const { activity, ...query } = route.query
+  router.replace({ name: 'lead', params: route.params, query })
+}
 </script>
 
 <template>
   <section aria-label="Applicant activity timeline">
-    <div class="lead-activity-filters">
+    <div v-if="focused" class="mb-2 flex items-center justify-between gap-2">
+      <span class="text-sm text-ink-gray-6">Showing a match from global search</span>
+      <Button size="sm" variant="ghost" @click="clearFocused">See all activity</Button>
+    </div>
+    <div v-else class="lead-activity-filters">
       <div class="flex min-w-0 flex-wrap gap-2">
         <Select v-model="kind" aria-label="Activity type" :options="[{ label: 'All activity', value: '' }, ...Object.keys(kinds)]" />
         <TextInput v-model="actor" class="min-w-24 flex-1" aria-label="Activity actor" placeholder="Filter by actor" />
@@ -109,15 +130,15 @@ function linkLabel(row) {
     <div>
       <p v-if="error" role="alert" class="text-sm text-ink-red-7">{{ error }}</p>
       <p v-else-if="!rows.length" class="lead-section-empty">{{ busy ? 'Loading activity…' : 'No activity matches these filters.' }}</p>
-      <ol v-if="rows.length" class="lead-timeline" aria-label="Activity events">
-        <li v-for="row in rows.slice(0, visibleLimit)" :key="row.activity_key">
+      <ol v-if="rows.length" ref="resultEntry" class="lead-timeline" aria-label="Activity events">
+        <li v-for="row in rows.slice(0, visibleLimit)" :key="row.activity_key" :tabindex="focused ? -1 : undefined">
           <span class="lead-timeline-marker"><Icon :name="kinds[row.kind][0]" class="size-3.5" /></span>
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
               <p class="flex flex-wrap items-baseline gap-x-2"><strong class="text-sm">{{ row.kind }}</strong><span class="text-xs text-ink-gray-6">{{ row.actor }}</span></p>
               <time class="text-xs text-ink-gray-6" :title="date(row.timestamp, true)">{{ relative(row.timestamp) }} · {{ date(row.timestamp, true) }}</time>
             </div>
-            <p v-if="row.content" class="mt-1 whitespace-pre-wrap break-words text-sm">{{ ['Note', 'Task', 'Call'].includes(row.kind) ? plain(row.content) : row.content }}</p>
+            <p v-if="row.content" class="mt-1 whitespace-pre-wrap break-words text-sm">{{ ['Note', 'Task', 'Call', 'Email'].includes(row.kind) ? plain(row.content) : row.content }}</p>
             <div class="mt-1 flex flex-wrap items-center gap-1">
               <Badge v-if="row.outcome" :label="row.outcome" />
               <RouterLink v-if="row.kind === 'Campaign'" :to="row.document ? { name: 'campaign', params: { id: row.document } } : { name: 'campaigns' }" class="text-xs text-ink-blue-link underline">{{ linkLabel(row) }}</RouterLink>

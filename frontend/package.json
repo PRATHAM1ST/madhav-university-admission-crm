@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "prebuild": "python ../scripts/generate_openapi.py",
     "build": "vite build",
+    "watch:api": "python ../scripts/generate_openapi.py --watch",
     "test:founder": "node tests/founder.mjs"
   },
   "dependencies": {

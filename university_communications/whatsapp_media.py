@@ -43,6 +43,11 @@ def read_attachment(lead, name):
 
 @frappe.whitelist(methods=["POST"])
 def attach(lead, filename, content):
+    """Upload a private document or supported image for an eligible WhatsApp reply.
+
+    :param content: Base64-encoded file bytes without a data URL prefix. Decoded files must be at most 3 MB.
+    :example content: "JVBERi0xLjcK"
+    """
     require_lead(lead, write=True)
     endpoint = endpoint_for(lead, "WhatsApp")
     error = eligibility(endpoint, actor=frappe.session.user, operation="Reply") if endpoint else "Verify the WhatsApp recipient first."

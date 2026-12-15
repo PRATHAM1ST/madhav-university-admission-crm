@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  Alert, Avatar, Badge, Button, Dialog, Dropdown, FrappeUIProvider, Icon, Select, TextInput,
+  Alert, Avatar, Badge, Button, Dialog, Dropdown, FrappeUIProvider, Icon,
   Sidebar, SidebarItem, SidebarLabel, Spinner,
 } from 'frappe-ui'
 import LeadTable from './LeadTable.vue'
@@ -19,18 +19,23 @@ import { call } from './api'
 
 import { navigation } from './router'
 import { startWorkspaceRealtime } from './workspaceRealtime'
+import { workspaceCommands } from './searchCommands'
 import { callDrafts, drafts } from './leadWorkspace'
 
 const LeadDetail = defineAsyncComponent(() => import('./LeadDetail.vue'))
 const CallConsole = defineAsyncComponent(() => import('./CallConsole.vue'))
+const CallCenter = defineAsyncComponent(() => import('./CallCenter.vue'))
+const WorkspaceSearch = defineAsyncComponent(() => import('./WorkspaceSearch.vue'))
 const ReferencePanel = defineAsyncComponent(() => import('./ReferencePanel.vue'))
 const PerformanceView = defineAsyncComponent(() => import('./PerformanceView.vue'))
 const ManagerDashboard = defineAsyncComponent(() => import('./ManagerDashboard.vue'))
 const CampaignsPage = defineAsyncComponent(() => import('./CampaignsPage.vue'))
 const ProvidersPage = defineAsyncComponent(() => import('./ProvidersPage.vue'))
+const DeveloperReference = defineAsyncComponent(() => import('./DeveloperReference.vue'))
 
 const router = useRouter()
 const currentRoute = useRoute()
+const navigatorPlatform = navigator.platform
 const boot = ref(null)
 const page = ref('leads')
 const leadId = ref('')
@@ -41,7 +46,6 @@ const feedback = ref(null)
 const modal = ref(null)
 const menu = ref(false)
 const searchOpen = ref(false)
-const searchText = ref('')
 const data = ref(null)
 const leadListRevision = ref(0)
 const productivityRevision = ref(0)
@@ -51,10 +55,10 @@ const offset = ref(0)
 const distribution = ref(null)
 const consoleCall = ref(null)
 const activeVoice = ref(null)
-const presentedInbound = new Set()
 const performanceRevision = ref(0)
 const analyticsRevision = ref(0)
 const campaignRevision = ref(0)
+const inboxRevision = ref(0)
 const notificationRevision = ref(0)
 const referenceRevision = ref(0)
 const referenceLead = ref('')
@@ -62,7 +66,8 @@ const availableNav = computed(() => navigation
   .filter(([id]) => id !== 'today' || !boot.value?.is_manager)
   .filter(item => !item[3] || boot.value?.is_manager)
   .map(item => item[0] === 'performance' ? [item[0], boot.value?.is_manager ? 'Team performance' : 'My performance', item[2]] : item))
-const pageTitle = computed(() => page.value === 'lead' ? data.value?.lead?.lead_name || 'Enquiry' : availableNav.value.find(x => x[0] === page.value)?.[1] || (page.value === 'task' ? 'Follow-up' : 'Leads'))
+const pageTitle = computed(() => page.value === 'lead' ? data.value?.lead?.lead_name || 'Enquiry'
+  : availableNav.value.find(x => x[0] === page.value)?.[1] || { task: 'Follow-up', search: 'Search' }[page.value] || 'Leads')
 const rows = computed(() => data.value?.items || [])
 const profileOptions = [
   { label: 'My Frappe profile', icon: 'lucide-user', onClick: () => { location.href = '/app/user/' + encodeURIComponent(boot.value.user) } },
@@ -92,11 +97,37 @@ function openLeadPanel({ lead, panel }) {
   go({ name: 'lead', params: { id: lead }, query: { panel } })
 }
 
-function searchEnquiries() {
-  const search = searchText.value.trim()
-  if (!search) return
+function openSearchResult(destination) {
   searchOpen.value = false
-  return go({ name: 'leads', query: { search } })
+  if (typeof destination === 'string') return location.assign(destination)
+  return go(destination)
+}
+
+function searchShortcut(event) {
+  if (!boot.value || event.isComposing || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return
+  event.preventDefault()
+  if (!event.repeat) searchOpen.value = !searchOpen.value
+}
+
+const searchCommands = computed(() => workspaceCommands({
+  navigation: availableNav.value, page: page.value, lead: data.value?.lead, boot: boot.value, routeQuery: currentRoute.query,
+}))
+
+async function runSearchCommand(command) {
+  searchOpen.value = false
+  if (command.action === 'new-lead') return newLead()
+  if (command.action === 'refresh') return refreshWorkspace(new Set(['all']))
+  const lead = page.value === 'lead' ? data.value?.lead : null
+  if (!lead) return
+  if (command.action === 'stage') return updateLead({ stage: command.value })
+  if (command.action.startsWith('copy-')) {
+    const value = { 'copy-id': lead.name, 'copy-link': location.origin + '/admissions#/lead/' + encodeURIComponent(lead.name),
+      'copy-email': lead.email, 'copy-phone': lead.mobile_no }[command.action]
+    try { await navigator.clipboard.writeText(value); notify('Copied to clipboard') }
+    catch { notify('Clipboard access is unavailable.', 'red') }
+    return
+  }
+  return leadAction(command.action)
 }
 
 function focusWorkspace() {
@@ -122,11 +153,11 @@ function route() {
   const id = currentRoute.params.id
   const previousPage = page.value
   const previousLead = leadId.value
-  page.value = ['lead', 'task'].includes(requestedPage) && id ? requestedPage
+  page.value = requestedPage === 'search' || (['lead', 'task'].includes(requestedPage) && id) ? requestedPage
     : availableNav.value.some(x => x[0] === requestedPage) ? requestedPage : 'leads'
   leadId.value = page.value === 'lead' ? id : ''
   if ((page.value === 'lead' && previousPage === 'lead' && previousLead === leadId.value)
-    || (page.value === 'campaigns' && previousPage === 'campaigns')) return
+    || (page.value === previousPage && ['campaigns', 'conversations'].includes(page.value))) return
   offset.value = 0
   data.value = null
   distribution.value = null
@@ -171,8 +202,15 @@ async function load({ quiet = false } = {}) {
       ])
       result = { ...detail, calls }
     }
-    else if (page.value === 'conversations') result = await read('communication_log', { channel: 'Messages' })
-    else if (page.value === 'calls') result = await read('calls.history')
+    else if (page.value === 'conversations') inboxRevision.value++
+    else if (page.value === 'calls') {
+      result = await read('calls.history')
+      if (!quiet && typeof currentRoute.query.call === 'string') {
+        const name = currentRoute.query.call
+        const record = result.items.find(row => row.call_log === name) || await read('calls.lookup', { name })
+        if (pageRequest === request) openCall(record)
+      }
+    }
     else if (page.value === 'followups' && boot.value.is_manager) result = await read('list_leads', { followups: 1, offset: offset.value })
     else if (['today', 'followups', 'task'].includes(page.value)) {
       productivityRevision.value++
@@ -214,6 +252,7 @@ watch(() => currentRoute.fullPath, route)
 
 onMounted(async () => {
   window.addEventListener('beforeunload', keepDrafts)
+  window.addEventListener('keydown', searchShortcut)
   busy.value = true
   try {
     boot.value = await call('bootstrap')
@@ -226,6 +265,7 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   window.removeEventListener('beforeunload', keepDrafts)
+  window.removeEventListener('keydown', searchShortcut)
   pageRequest?.abort()
   for (const timer of [feedbackTimer, pollTimer]) clearTimeout(timer)
   stopRealtime?.()
@@ -245,8 +285,8 @@ async function distributed(count) {
 function openCall(record = null) {
   const detail = page.value === 'lead' && (!record || record.lead === leadId.value) ? data.value : null
   const voice = detail?.endpoints.find(item => item.channel === 'Voice')
-  if (!record && activeVoice.value?.record) {
-    openCall(activeVoice.value.record)
+  if (!record && activeVoice.value?.active[0]) {
+    openCall(activeVoice.value.active[0])
     return
   }
   consoleCall.value = {
@@ -262,12 +302,7 @@ async function pollActiveCall() {
   if (readingActive || document.hidden) return
   readingActive = true
   try {
-    activeVoice.value = await call('calls.active_call')
-    const record = activeVoice.value.record
-    if (record?.direction === 'Incoming' && record.state === 'Ringing' && !consoleCall.value && !presentedInbound.has(record.id)) {
-      presentedInbound.add(record.id)
-      openCall(record)
-    }
+    activeVoice.value = await call('calls.call_center')
   } catch { /* preserve the last known state until the next poll */ }
   finally { readingActive = false }
 }
@@ -291,14 +326,13 @@ async function refreshTemplates() {
 function followReceipt(id, tries = 0) {
   clearTimeout(pollTimer)
   pollTimer = setTimeout(async () => {
-    if (id !== leadId.value) return
+    if (id !== leadId.value && !(page.value === 'conversations' && currentRoute.query.lead === id)) return
     await load({ quiet: true })
     if (tries < 5 && data.value?.outbox?.some(item => ['Queued', 'Dispatching', 'Accepted'].includes(item.state))) followReceipt(id, tries + 1)
   }, 1500)
 }
-async function sendMessage(args, reset) {
+async function sendMessage(args, reset, lead = leadId.value) {
   if (sending.value) return
-  const lead = leadId.value
   const signature = JSON.stringify({ lead, ...args })
   if (!pendingSends.has(signature)) pendingSends.set(signature, crypto.randomUUID())
   sending.value = true
@@ -309,7 +343,10 @@ async function sendMessage(args, reset) {
     notify('Message queued for simulation')
     await load({ quiet: true })
     followReceipt(lead)
-  } catch (err) { notify(err.message, 'red') }
+  } catch (err) {
+    notify(err.message, 'red')
+    if (lead === leadId.value || currentRoute.query.lead === lead) await load({ quiet: true })
+  }
   finally { sending.value = false }
 }
 
@@ -341,8 +378,7 @@ function newLead() {
   })
 }
 
-async function leadAction(action, target) {
-  const lead = leadId.value
+async function leadAction(action, target, lead = leadId.value) {
   const event_key = crypto.randomUUID()
   try {
     if (action === 'schedule') {
@@ -451,6 +487,8 @@ async function signOut() {
           </Button>
           <nav class="flex-1 overflow-auto px-2" aria-label="Admissions pages">
             <SidebarLabel>Workspace</SidebarLabel>
+            <SidebarItem label="Search" icon="lucide-search" aria-label="Open command palette"
+              :title="`Search workspace (${/Mac|iPad/.test(navigatorPlatform) ? '⌘' : 'Ctrl'} K)`" @click="searchOpen = true" />
             <SidebarItem v-for="[id, label, icon] in availableNav" :key="id" :label="label" :icon="icon" :active="page === id || (id === 'leads' && page === 'lead')" @click="go(id)" />
             <SidebarLabel class="mt-3">Frappe</SidebarLabel>
             <SidebarItem label="Open CRM" icon="lucide-external-link" href="/crm" />
@@ -475,9 +513,9 @@ async function signOut() {
         <header class="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-outline-gray-2 px-4 py-2 sm:px-5">
           <div class="flex items-center gap-2 text-base"><Button class="mobile-nav" variant="ghost" icon="lucide-menu" aria-label="Open navigation" @click="menu = true" /><Button variant="ghost" size="sm" class="!px-1" @click="go('leads')">Admissions</Button><Icon name="lucide-chevron-right" class="size-3.5 text-ink-gray-5" /><span class="font-medium">{{ pageTitle }}</span></div>
           <div class="flex items-center gap-2">
-            <Button v-if="activeVoice?.record" variant="outline" :icon-left="activeVoice.record.direction === 'Incoming' ? 'lucide-phone-incoming' : 'lucide-phone'" @click="openCall(activeVoice.record)">{{ activeVoice.record.state === 'Unknown' ? 'Call awaiting review' : 'Active call' }} · {{ activeVoice.record.lead_name }}</Button>
+            <CallCenter v-if="boot.mode === 'Dummy'" :snapshot="activeVoice" :manager="boot.is_manager" @open="openCall" @changed="callChanged()" />
             <Badge v-if="boot.mode === 'Dummy'" label="Demo mode" theme="amber" />
-            <Button icon="lucide-search" variant="ghost" aria-label="Find an enquiry" @click="searchText = ''; searchOpen = true" />
+            <Button icon="lucide-search" variant="ghost" aria-label="Search workspace" title="Search workspace (Ctrl/⌘ + K)" @click="searchOpen = true" />
             <NotificationCenter :revision="notificationRevision" @open="go" />
             <Button icon="lucide-refresh-cw" variant="ghost" aria-label="Refresh workspace" @click="refreshWorkspace(new Set(['all']))" />
           </div>
@@ -485,18 +523,21 @@ async function signOut() {
         <main id="workspace-content" class="workspace-scroll p-4 sm:p-6" tabindex="-1">
           <Alert v-if="error" theme="red" :title="error" />
           <WorkspaceErrorBoundary :key="page">
-            <PerformanceView v-if="page === 'performance'" :manager="boot.is_manager" :stages="boot.stages" :revision="performanceRevision" @notice="notify" />
+            <WorkspaceSearch v-if="page === 'search'" full :initial-query="currentRoute.query.q" :initial-entity="currentRoute.query.entity" @navigate="openSearchResult" />
+            <PerformanceView v-else-if="page === 'performance'" :manager="boot.is_manager" :stages="boot.stages" :revision="performanceRevision" @notice="notify" />
             <ManagerDashboard v-else-if="page === 'analytics'" :revision="analyticsRevision" @open-lead="id => go({ name: 'lead', params: { id } })" />
             <div v-else-if="page === 'reference'" class="mx-auto grid max-w-screen-xl gap-5">
               <header><h1 class="text-2xl font-semibold">Reference library</h1><p class="mt-1.5 text-ink-gray-6">Find programme details, shared guidance and your personal notes.</p></header>
-              <ReferencePanel :manager="boot.is_manager" :revision="referenceRevision" />
+              <ReferencePanel :key="currentRoute.fullPath" :manager="boot.is_manager" :revision="referenceRevision"
+                :initial-resource="currentRoute.query.resource || currentRoute.query.note" :initial-search="currentRoute.query.search" :initial-programme="currentRoute.query.programme"
+                :personal-note="!!currentRoute.query.note || currentRoute.query.create === 'note'" :create-note="currentRoute.query.create === 'note'" :initial-archived="currentRoute.query.archived" />
             </div>
             <CounsellorDashboard v-else-if="page === 'today' || page === 'task' || (page === 'followups' && !boot.is_manager)"
               :tasks-only="page !== 'today'" :task-id="page === 'task' ? currentRoute.params.id : ''"
               :recent-leads="recentLeads" :revision="productivityRevision" @open-lead="openLeadPanel" @open-performance="go('performance')" />
             <LeadsPage v-else-if="page === 'leads'" :boot="boot" :revision="leadListRevision" :initial-filters="currentRoute.query" @new="newLead" @distribute="distribution = $event" @notice="notify" />
             <div v-else-if="busy && !data && page !== 'workflow'" class="grid place-items-center py-24"><Spinner class="size-5" /></div>
-            <LeadDetail v-else-if="page === 'lead' && data" :key="leadId" :initial-panel="currentRoute.query.panel" :data="data" :boot="boot" :sending="sending" @action="leadAction" @send="sendMessage" @refresh="refreshCommunication" @templates="refreshTemplates" @update="updateLead" />
+            <LeadDetail v-else-if="page === 'lead' && data" :key="leadId" :initial-panel="currentRoute.query.panel" :panel-jump="currentRoute.query.jump" :data="data" :boot="boot" :sending="sending" @action="leadAction" @send="sendMessage" @refresh="refreshCommunication" @templates="refreshTemplates" @update="updateLead" />
             <div v-else-if="page === 'followups' && data" class="mx-auto grid max-w-screen-xl gap-5">
               <header><h1 class="text-2xl font-semibold">Scheduled follow-ups</h1><p class="mt-1.5 text-ink-gray-6">Open follow-ups in due order. All times are in IST.</p></header>
               <section class="rounded-8 border border-outline-gray-2">
@@ -509,25 +550,23 @@ async function signOut() {
               </section>
             </div>
             <CallHistory v-else-if="page === 'calls' && data" :items="data.items" @open="openCall" />
-            <ConversationsPage v-else-if="page === 'conversations' && data" :data="data" />
+            <ConversationsPage v-else-if="page === 'conversations'" :boot="boot" :sending="sending" :revision="inboxRevision"
+              :lead="currentRoute.query.lead" :channel="currentRoute.query.channel"
+              @select="row => go({ name: 'conversations', query: row ? { lead: row.lead, channel: row.channel } : {} })"
+              @action="leadAction" @send="sendMessage" @templates="refreshTemplates" @refresh="refreshCommunication" @open-lead="openLeadPanel" />
             <CampaignsPage v-else-if="page === 'campaigns' && data" :campaign-id="currentRoute.params.id" :rows="data" :boot="boot"
-              :refresh-key="campaignRevision" @open="id => go(id ? { name: 'campaign', params: { id } } : { name: 'campaigns' })"
+              :refresh-key="campaignRevision" :create-requested="currentRoute.query.create === '1'" @open="id => go(id ? { name: 'campaign', params: { id } } : { name: 'campaigns' })"
               @refresh="load({ quiet: true })" />
             <ProvidersPage v-else-if="page === 'providers' && data" :data="data" :templates="boot.templates" @refresh="load" @toggle="item => simpleAction('set_provider_enabled', { name: item.name, enabled: Number(!item.enabled) }, item.enabled ? 'Provider paused' : 'Provider enabled')" />
+            <DeveloperReference v-else-if="page === 'developer'" />
             <WorkflowPage v-else-if="page === 'workflow'" />
           </WorkspaceErrorBoundary>
         </main>
       </div>
     </div>
     <Dialog v-model:open="menu" title="Workspace"><div class="flex flex-col gap-1"><SidebarItem v-for="[id, label, icon] in availableNav" :key="id" :label="label" :icon="icon" :active="page === id" @click="go(id)" /><SidebarItem label="Open Frappe CRM" icon="lucide-external-link" href="/crm" /><SidebarItem label="Sign out" icon="lucide-log-out" @click="signOut" /></div></Dialog>
-    <Dialog v-model:open="searchOpen" title="Find an enquiry">
-      <form id="workspace-search" @submit.prevent="searchEnquiries">
-        <TextInput v-model="searchText" type="search" label="Applicant, programme or phone" maxlength="120" />
-      </form>
-      <template #actions>
-        <Button variant="solid" type="submit" form="workspace-search" :disabled="!searchText.trim()">Search enquiries</Button>
-      </template>
-    </Dialog>
+    <WorkspaceSearch v-if="searchOpen" open :commands="searchCommands" :recent="recentIds" :on-lead-list="page === 'leads'"
+      @close="searchOpen = false" @navigate="openSearchResult" @command="runSearchCommand" />
     <WorkspaceDialog :dialog="modal" @close="modal = null" @saved="modal = null" />
     <DistributionDialog v-if="distribution" :leads="distribution" @close="distribution = null" @distributed="distributed" />
     <CallConsole v-if="consoleCall" :key="consoleCall.initial?.id || consoleCall.lead?.name" v-bind="consoleCall" @close="consoleCall = null" @changed="callChanged" @shared="refreshCommunication" />

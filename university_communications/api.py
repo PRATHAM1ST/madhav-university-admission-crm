@@ -10,7 +10,7 @@ from university_communications.demo import require_simulation, simulation_enable
 from university_communications.domain import CHANNELS, LOST_REASONS, SCENARIOS, STAGES, VOICE_SCENARIOS, fingerprint, normalize_phone, render_template, sms_segments
 from university_communications.native import provider_tools
 from university_communications.permissions import require_staff, require_manager, require_lead, is_manager, visible_lead_select
-from university_communications.policy import audit, current_endpoint, eligibility, endpoint_for, template_fingerprint
+from university_communications.policy import audit, current_endpoint, decision, endpoint_for, template_fingerprint
 
 LEAD_FIELDS = ["name", "first_name", "last_name", "lead_name", "email", "mobile_no", "lead_owner", "status", "uc_programme", "uc_cycle", "uc_city", "uc_stage", "uc_priority", "uc_next_follow_up", "uc_source_label", "uc_is_demo", "modified"]
 
@@ -68,13 +68,19 @@ def bootstrap():
 def approved_templates():
     require_staff()
     return frappe.get_list("UC Template", filters={"approval_status": "Approved"},
-                           fields=["name", "title", "channel", "body", "language", "header_text", "footer_text",
+                           fields=["name", "title", "channel", "provider_account", "body", "language", "header_text", "footer_text",
                                    "category", "quick_reply_buttons", "dlt_header", "dlt_pe_id", "dlt_content_id"],
                            order_by="title asc, name asc", limit_page_length=200)
 
 
 @frappe.whitelist()
 def list_leads(search="", stage="", priority="", offset=0, followups=0, assignment=""):
+    """List the admissions leads available to the signed-in user.
+
+    :param search: Match a lead name, programme, or mobile number.
+    :example search: "Asha"
+    :sample: {"search": "Asha"}
+    """
     require_staff()
     filters = {}
     if assignment == "intake":
@@ -119,6 +125,11 @@ def overview():
 
 @frappe.whitelist()
 def lead_detail(name):
+    """Read an applicant's profile, recipient policy and admissions history.
+
+    :param name: CRM Lead record ID from the lead list or applicant URL.
+    :example name: "CRM-LEAD-DEMO-0001"
+    """
     from university_communications.consent import summaries
     from university_communications.lead_workspace import PROFILE_FIELDS, last_contacts
 
@@ -231,6 +242,11 @@ def add_note(lead, content, follow_up=None):
 
 @frappe.whitelist(methods=["POST"])
 def complete_task(name, outcome=""):
+    """Complete an admissions follow-up.
+
+    :param name: ToDo record ID of the follow-up to complete.
+    :example name: "TODO-DEMO-0001"
+    """
     from university_communications.productivity import finish_task
 
     return finish_task(name, outcome)
@@ -238,6 +254,12 @@ def complete_task(name, outcome=""):
 
 @frappe.whitelist(methods=["POST"])
 def record_consent(lead, channel, action, evidence, event_key=None, source="Recorded evidence", recipient=None):
+    """Record a grant or revocation against a lead's communication recipient.
+
+    :choices action: ["Grant", "Revoke"]
+    :param source: Origin of the consent evidence, such as an in-person discussion.
+    :example source: "In-person discussion"
+    """
     from university_communications.notifications import lead_changed, lead_owner, notify
 
     require_lead(lead, write=True)
@@ -274,14 +296,23 @@ def record_consent(lead, channel, action, evidence, event_key=None, source="Reco
 
 
 @frappe.whitelist(methods=["POST"])
-def send_message(lead, channel, idempotency_key, template=None, content="", operation="Template", scenario="Success", reply_to=None, attachment=None, reaction=None, expected_endpoint=None):
+def send_message(lead, channel, idempotency_key, template=None, content="", operation="Template", scenario="Success", reply_to=None, attachment=None, reaction=None, expected_endpoint=None, preview_key=None):
+    """Queue an eligible communication through the workspace provider.
+
+    :param template: Approved template record ID. Required when operation is Template.
+    :param content: Reply text. Supply it for a WhatsApp Reply unless the request uses a reaction or attachment.
+    :param preview_key: Optional SMS preview key. Send it to confirm the rendered message and recipient have not changed.
+    :choices channel: ["WhatsApp", "SMS", "Voice"]
+    :choices operation: ["Template", "Reply", "Call"]
+    :sample: {"channel": "WhatsApp", "operation": "Template", "template": "UC-TEMPLATE-DEMO-0001"}
+    """
     require_lead(lead, write=True)
     return queue_intent(lead, channel, idempotency_key, template=template, content=content, operation=operation,
                         scenario=scenario, reply_to=reply_to, attachment=attachment, reaction=reaction,
-                        expected_endpoint=expected_endpoint)
+                        expected_endpoint=expected_endpoint, preview_key=preview_key)
 
 
-def queue_intent(lead, channel, idempotency_key, *, template=None, content="", operation="Template", scenario="Success", campaign=None, actor=None, reference_resource=None, reference_version=None, reply_to=None, attachment=None, reaction=None, expected_endpoint=None):
+def queue_intent(lead, channel, idempotency_key, *, template=None, content="", operation="Template", scenario="Success", campaign=None, actor=None, reference_resource=None, reference_version=None, reply_to=None, attachment=None, reaction=None, expected_endpoint=None, preview_key=None):
     actor = actor or frappe.session.user
     scenarios = VOICE_SCENARIOS if channel == "Voice" else SCENARIOS
     if channel not in CHANNELS or scenario not in scenarios or operation not in ("Template", "Reply", "Call"):
@@ -294,6 +325,10 @@ def queue_intent(lead, channel, idempotency_key, *, template=None, content="", o
     payload = {"lead": lead, "channel": channel, "template": template or None, "content": content or "", "operation": operation, "scenario": scenario, "campaign": campaign}
     if reference_resource:
         payload.update({"reference_resource": reference_resource, "reference_version": reference_version})
+    if preview_key:
+        if channel != "SMS" or operation != "Template":
+            frappe.throw("The preview key requires an SMS template.")
+        payload["preview_key"] = checked_text(preview_key, "SMS preview key", 64)
     if reply_to or attachment or reaction:
         if channel != "WhatsApp" or operation != "Reply":
             frappe.throw("Quotes, reactions and attachments require a WhatsApp reply.")
@@ -311,14 +346,20 @@ def queue_intent(lead, channel, idempotency_key, *, template=None, content="", o
         frappe.throw("This lead has no verified channel recipient.")
     if expected_endpoint and endpoint != expected_endpoint:
         frappe.throw("The channel recipient changed. Refresh the applicant workspace before sending.")
+    applicant = frappe.get_doc("CRM Lead", lead, for_update=True)
+    if actor == frappe.session.user:
+        applicant.check_permission("write")
     if channel == "Voice":
         lock("User", actor)
     # Serializes duplicate commands and consent changes for this endpoint.
     lock("UC Endpoint", endpoint)
-    old = frappe.db.get_value("UC Outbox", {"idempotency_key": key})
+    ep = frappe.get_doc("UC Endpoint", endpoint, for_update=True)
+    if ep.mapping_status != "Verified":
+        frappe.throw("The channel recipient changed. Refresh the applicant workspace before sending.")
+    old = frappe.db.get_value("UC Outbox", {"idempotency_key": key}, for_update=True)
     if old:
         old = frappe.get_doc("UC Outbox", old)
-        if old.payload_hash != payload_hash:
+        if old.payload_hash != payload_hash or old.endpoint != endpoint:
             frappe.throw("This request key was already used with different content.")
         return public_intent(old)
     if channel == "Voice":
@@ -326,12 +367,14 @@ def queue_intent(lead, channel, idempotency_key, *, template=None, content="", o
         if agent_has_call(actor):
             frappe.throw("Resolve or end the active call before starting another.")
     tpl = frappe.get_doc("UC Template", template) if template else None
-    error = eligibility(endpoint, actor=actor, template=tpl, operation=operation)
+    _, error = decision(ep, actor=actor, template=tpl, operation=operation, locked=True)
     if error:
         frappe.throw(error)
     variables = {}
     if operation == "Template":
-        content, variables = render_for_lead(tpl, frappe.get_doc("CRM Lead", lead))
+        content, variables = render_for_lead(tpl, applicant)
+        if preview_key and preview_key != sms_preview_key(tpl, endpoint, content):
+            frappe.throw("The SMS preview changed. Review the updated message before queueing it.")
     elif operation == "Reply":
         content = checked_text(content, "Message", 1024 if attachment else 2000, required=not (attachment or reaction))
         if reply_to:
@@ -349,7 +392,6 @@ def queue_intent(lead, channel, idempotency_key, *, template=None, content="", o
             content = content or details["filename"]
     else:
         content = "Simulated counsellor call"
-    ep = frappe.get_doc("UC Endpoint", endpoint)
     segments = sms_segments(content) if channel == "SMS" else {}
     doc = frappe.get_doc({"doctype": "UC Outbox", "idempotency_key": key, "payload_hash": payload_hash, "lead": lead, "provider_account": ep.provider_account, "endpoint": endpoint, "channel": channel, "template": template, "template_hash": template_fingerprint(tpl) if tpl else None, "operation": operation, "content": content, "variables_json": json.dumps(variables), "requested_by": actor, "state": "Queued", "scenario": scenario, "expires_at": now_datetime() + timedelta(hours=24), "campaign": campaign, "sms_segments": segments.get("segments"), "sms_encoding": segments.get("encoding"),
                            "reference_resource": reference_resource, "reference_version": reference_version}).insert(ignore_permissions=True)
@@ -357,8 +399,17 @@ def queue_intent(lead, channel, idempotency_key, *, template=None, content="", o
     return public_intent(doc)
 
 
+def sms_preview_key(template, endpoint, content):
+    return fingerprint({"template": template_fingerprint(template), "endpoint": endpoint, "body": content})
+
+
 @frappe.whitelist(methods=["POST"])
 def cancel_intent(name):
+    """Cancel a communication request before it is submitted.
+
+    :param name: Communication request ID from the outbox.
+    :example name: "UC-OUTBOX-DEMO-0001"
+    """
     doc = frappe.get_doc("UC Outbox", name)
     require_lead(doc.lead, write=True)
     lock("UC Outbox", name)
@@ -366,12 +417,20 @@ def cancel_intent(name):
     if doc.state != "Queued":
         frappe.throw("Only a queued request can be cancelled. This request may already have been submitted.")
     frappe.db.set_value("UC Outbox", name, {"state": "Cancelled", "reason": "Cancelled by " + frappe.session.user})
+    if doc.channel == "Voice":
+        from university_communications.calls import schedule_waiting
+        schedule_waiting()
     audit("Intent cancelled", lead=doc.lead, target=name)
     return {"name": name, "state": "Cancelled"}
 
 
 @frappe.whitelist(methods=["POST"])
 def simulate_receipt(name, status, event_key=None):
+    """Apply a simulated provider receipt to a communication request.
+
+    :param name: Communication request ID from the outbox.
+    :example name: "UC-OUTBOX-DEMO-0001"
+    """
     from university_communications.events import apply_dummy_status, apply_receipt
 
     require_manager()
@@ -456,6 +515,11 @@ def provider_health():
 
 @frappe.whitelist(methods=["POST"])
 def set_provider_enabled(name, enabled):
+    """Enable or disable a provider account.
+
+    :param name: Provider account record ID from Integration diagnostics.
+    :example name: "UC-PROVIDER-DEMO-0001"
+    """
     require_manager()
     doc = frappe.get_doc("UC Provider Account", name)
     if doc.provider != "Dummy":

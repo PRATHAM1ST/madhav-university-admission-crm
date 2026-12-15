@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { Alert, Badge, Button, DatePicker, DateTimePicker, Icon, Progress, Select, Spinner, TextInput, Textarea } from 'frappe-ui'
 import { call, date, tone } from './api'
 
-const props = defineProps({ campaignId: String, boot: Object, rows: Array, refreshKey: [Number, String] })
+const props = defineProps({ campaignId: String, boot: Object, rows: Array, refreshKey: [Number, String], createRequested: Boolean })
 const emit = defineEmits(['open', 'refresh'])
 const detail = ref(null)
 const draft = ref(null)
@@ -59,6 +59,7 @@ const audienceSummary = computed(() => {
     ['consent_eligibility', 'Consent eligibility']].filter(([key]) => filters[key]).map(([key, label]) => [label, filters[key]])
 })
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
+watch(() => props.createRequested, requested => { if (requested) edit() }, { immediate: true })
 
 function status(row) {
   if (row.state === 'Approved' && row.scheduled_at) return 'Scheduled'
@@ -218,7 +219,7 @@ function review(method, message) {
             :options="[{ value: '', label: 'All, with exclusion reasons' }, { value: 'eligible', label: 'Eligible only' }, { value: 'ineligible', label: 'Ineligible only' }]" />
         </template>
       </fieldset>
-      <div class="flex flex-wrap justify-end gap-2">
+      <div class="form-actions">
         <Button variant="outline" :disabled="busy" @click="draft = null">Back</Button>
         <Button type="submit" variant="solid" :loading="busy" :disabled="!draft.template">Save draft</Button>
       </div>
@@ -274,11 +275,11 @@ function review(method, message) {
 
         <form v-if="pendingAction === 'reject'" class="grid gap-3 rounded-8 border border-outline-gray-2 p-4" @submit.prevent="review('reject_campaign', 'Campaign returned to the author.')">
           <Textarea v-model.trim="rejectionReason" label="Reason for rejection" required maxlength="500" :rows="2" />
-          <div class="flex gap-2"><Button type="submit" theme="red" variant="solid" :loading="busy">Reject campaign</Button><Button :disabled="busy" @click="pendingAction = ''">Back</Button></div>
+          <div class="form-actions"><Button :disabled="busy" @click="pendingAction = ''">Back</Button><Button type="submit" theme="red" variant="solid" :loading="busy">Reject campaign</Button></div>
         </form>
         <div v-else-if="pendingAction === 'stop'" class="grid gap-3 rounded-8 border border-outline-gray-2 p-4">
           <p>Cancel unsent messages and any scheduled send. Messages already being submitted or sent can still receive delivery updates.</p>
-          <div class="flex gap-2"><Button theme="red" variant="solid" :loading="busy" @click="action('stop_campaign', 'Unsent messages cancelled.')">Confirm cancellation</Button><Button :disabled="busy" @click="pendingAction = ''">Back</Button></div>
+          <div class="form-actions"><Button :disabled="busy" @click="pendingAction = ''">Back</Button><Button theme="red" variant="solid" :loading="busy" @click="action('stop_campaign', 'Unsent messages cancelled.')">Confirm cancellation</Button></div>
         </div>
         <Alert v-if="campaign.review_reason" :title="campaign.review_reason" :theme="campaign.state === 'Rejected' ? 'red' : 'orange'" />
 

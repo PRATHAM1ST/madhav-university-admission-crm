@@ -5,7 +5,7 @@ from frappe.utils import now_datetime
 from university_communications.api import lock, parse
 from university_communications.exotel import request_for
 from university_communications.knowledge import share_version, shareable_resource
-from university_communications.policy import eligibility, template_fingerprint
+from university_communications.policy import decision, template_fingerprint
 from university_communications.providers import get_provider, meta_request
 from university_communications.notifications import lead_changed, notify
 
@@ -14,13 +14,14 @@ def dispatch_intent(name):
     doc = frappe.get_doc("UC Outbox", name)
     if doc.campaign:
         lock("UC Campaign", doc.campaign)
-    # Consistent endpoint -> intent lock order with consent and command creation.
-    lock("UC Endpoint", doc.endpoint)
+    tpl = frappe.get_doc("UC Template", doc.template, for_update=True) if doc.template else None
+    lock("CRM Lead", doc.lead)
+    # Use current reads after acquiring the same lead and endpoint locks as command creation.
+    ep = frappe.get_doc("UC Endpoint", doc.endpoint, for_update=True)
     doc = frappe.get_doc("UC Outbox", name, for_update=True)
     if doc.state != "Queued":
         return doc.state
-    tpl = frappe.get_doc("UC Template", doc.template) if doc.template else None
-    error = eligibility(doc.endpoint, actor=doc.requested_by, template=tpl, operation=doc.operation, expires_at=doc.expires_at)
+    _, error = decision(ep, actor=doc.requested_by, template=tpl, operation=doc.operation, expires_at=doc.expires_at, locked=True)
     if tpl and template_fingerprint(tpl) != doc.template_hash:
         error = "The template revision changed after this request was queued."
     if doc.campaign:

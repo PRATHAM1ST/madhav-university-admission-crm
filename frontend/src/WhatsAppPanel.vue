@@ -8,16 +8,38 @@ import NativeWhatsAppTemplates from './NativeWhatsAppTemplates.vue'
 import ChannelConsent from './ChannelConsent.vue'
 
 const props = defineProps({ visible: { type: Boolean, default: true } })
-const { detail, boot, sending, action, send, refreshTemplates } = inject(workspaceContext)
+const { detail, boot, sending, action, send, refresh, refreshTemplates } = inject(workspaceContext)
 const lead = computed(() => detail.value.lead)
 const endpoint = computed(() => detail.value.endpoints.find(row => row.channel === 'WhatsApp'))
-const draft = computed(() => leadDraft(lead.value.name, 'WhatsApp'))
-const templates = computed(() => boot.value.templates.filter(row => row.channel === 'WhatsApp'))
+const draft = computed(() => leadDraft(lead.value.name, 'WhatsApp', endpoint.value?.name, boot.value.user))
+const templates = computed(() => boot.value.templates.filter(row => row.channel === 'WhatsApp'
+  && row.provider_account === endpoint.value?.provider_account))
 const template = computed(() => templates.value.find(row => row.name === draft.value.template))
-const canSend = computed(() => !!endpoint.value && !endpoint.value.blocked_reason
-  && (draft.value.template ? !!template.value : endpoint.value.reply_window_open
-    && (!!draft.value.reply.trim() || !!draft.value.attachment)))
-const canReply = computed(() => endpoint.value?.reply_window_open && !endpoint.value.blocked_reason)
+const windowOpen = ref(false)
+const templateAllowed = computed(() => endpoint.value?.operations?.template.allowed)
+const canReply = computed(() => windowOpen.value && endpoint.value?.operations?.text.allowed)
+const replyHint = computed(() => {
+  if (!endpoint.value) return 'A verified WhatsApp recipient is required.'
+  if (endpoint.value.blocked_reason) return endpoint.value.blocked_reason
+  if (!windowOpen.value) return 'The reply window is closed. Choose an approved template.'
+  if (draft.value.attachment?.kind === 'audio') return 'Audio messages send without a caption.'
+  return ''
+})
+const canSend = computed(() => draft.value.template
+  ? templateAllowed.value && !!template.value
+  : canReply.value && (!!draft.value.reply.trim() || !!draft.value.attachment))
+let windowDeadline = 0
+let windowTimer
+function updateWindow() {
+  clearTimeout(windowTimer)
+  const remaining = windowDeadline - performance.now()
+  windowOpen.value = remaining > 0
+  if (windowOpen.value) windowTimer = setTimeout(updateWindow, remaining + 1)
+}
+watch(endpoint, (recipient) => {
+  windowDeadline = performance.now() + (recipient?.reply_window_remaining_ms || 0)
+  updateWindow()
+}, { immediate: true })
 const query = ref('')
 const searchOpen = ref(false)
 const searchInput = ref(null)
@@ -113,7 +135,7 @@ watch(query, () => {
     }
   }, 250)
 })
-onBeforeUnmount(() => { latestRequest++; clearTimeout(searchTimer) })
+onBeforeUnmount(() => { latestRequest++; clearTimeout(searchTimer); clearTimeout(windowTimer) })
 
 function rememberScroll(event) {
   const area = event.currentTarget
@@ -127,6 +149,7 @@ async function markRead() {
   try {
     await call('whatsapp.mark_read', { lead: lead.value.name, message: lastIncoming.value.name }, true)
     unread.value = 0
+    refresh?.()
   } catch (err) { problem.value = err.message }
 }
 
@@ -138,6 +161,8 @@ function quote(item) {
 }
 
 function react(item, emoji) {
+  updateWindow()
+  if (!canReply.value) return
   send({ channel: 'WhatsApp', operation: 'Reply', reply_to: item.item_key, reaction: emoji,
     expected_endpoint: endpoint.value.name }, () => { dialog.value = '' })
 }
@@ -208,8 +233,10 @@ async function copy(content) {
 }
 
 function submit() {
+  updateWindow()
   if (!canSend.value) return
   const current = draft.value
+  const usesTemplate = !!current.template
   send({
     channel: 'WhatsApp',
     expected_endpoint: endpoint.value.name,
@@ -218,7 +245,16 @@ function submit() {
     content: current.template || current.attachment?.kind === 'audio' ? '' : current.reply,
     ...(current.template || !current.replyTo ? {} : { reply_to: current.replyTo.key }),
     ...(current.template || !current.attachment ? {} : { attachment: current.attachment.file }),
-  }, () => { current.template = ''; current.reply = ''; current.replyTo = null; current.attachment = null })
+  }, () => {
+    if (usesTemplate) current.template = ''
+    else { current.reply = ''; current.replyTo = null; current.attachment = null }
+  })
+}
+
+function sendOnEnter(event) {
+  if (event.shiftKey || event.isComposing || event.keyCode === 229 || !canReply.value) return
+  event.preventDefault()
+  if (!sending.value) submit()
 }
 </script>
 
@@ -228,7 +264,7 @@ function submit() {
       <div class="channel-toolbar">
         <div class="channel-recipient">
           <span class="font-medium">{{ endpoint?.phone_e164 || 'Recipient unavailable' }}</span>
-          <span class="text-xs text-ink-gray-6" :class="{ 'text-ink-blue-link': endpoint?.reply_window_open }">{{ endpoint?.reply_window_open ? `Replies open until ${date(endpoint.reply_window_ends, true)}` : 'Approved templates only' }}</span>
+          <span v-if="endpoint" class="text-xs text-ink-gray-6" :class="{ 'text-ink-blue-link': windowOpen }">{{ windowOpen ? `Replies open until ${date(endpoint.reply_window_ends, true)}` : 'Reply window closed' }}</span>
         </div>
         <div class="channel-actions">
           <Button v-if="unread && !query && lastIncoming" variant="ghost" size="sm" @click="markRead">Mark {{ unread }} read</Button>
@@ -240,7 +276,6 @@ function submit() {
         <TextInput ref="searchInput" class="min-w-0 flex-1" v-model="query" type="search" aria-label="Search WhatsApp history" placeholder="Search messages" @keydown.esc.stop="toggleSearch" />
         <Button variant="ghost" size="sm" icon="lucide-x" aria-label="Close search" @click="toggleSearch" />
       </div>
-      <p v-if="endpoint?.blocked_reason" class="channel-notice" role="status">{{ endpoint.blocked_reason }}</p>
       <p v-if="problem" role="alert" class="channel-notice">{{ problem }}</p>
     </header>
     <div ref="scroll" class="wa-conversation" aria-label="Message history" @scroll.passive="rememberScroll">
@@ -285,15 +320,16 @@ function submit() {
           <span class="min-w-0 flex-1 truncate text-sm">{{ draft.attachment.filename }}</span>
           <Button type="button" size="sm" variant="ghost" icon="lucide-x" :aria-label="`Remove ${draft.attachment.filename}`" @click="draft.attachment = null" />
         </div>
-        <Textarea v-if="canReply && draft.attachment?.kind !== 'audio'" ref="replyInput" v-model="draft.reply" class="wa-reply" :rows="2" :maxlength="draft.attachment ? 1024 : 2000" aria-label="WhatsApp reply" :placeholder="draft.attachment ? 'Add a caption…' : 'Write a reply…'" />
-        <p v-else-if="!endpoint?.reply_window_open && !endpoint?.blocked_reason" class="text-sm text-ink-gray-6">Choose an approved template to message this applicant.</p>
+        <Textarea ref="replyInput" v-model="draft.reply" class="wa-reply" :rows="2" :disabled="!canReply || draft.attachment?.kind === 'audio'" :maxlength="draft.attachment ? 1024 : 2000" aria-label="WhatsApp reply" :placeholder="draft.attachment ? 'Add a caption…' : 'Write a reply…'" @keydown.enter="sendOnEnter" />
+        <p v-if="replyHint" class="text-sm text-ink-gray-6" role="status">{{ replyHint }}</p>
       </div>
+      <p v-if="draft.template && endpoint?.blocked_reason" class="text-sm text-ink-gray-6" role="status">{{ endpoint.blocked_reason }}</p>
       <div class="wa-compose-toolbar">
         <input ref="fileInput" type="file" class="hidden" accept="image/jpeg,image/png,application/pdf,video/mp4,audio/mp4,audio/mpeg,.m4a" @change="attach" />
         <Button v-if="canReply && !draft.template && !draft.attachment" type="button" size="sm" variant="ghost" icon="lucide-paperclip" aria-label="Attach file" title="Attach file" :loading="uploading" @click="fileInput?.click()" />
-        <Button v-if="!draft.template" type="button" size="sm" variant="ghost" icon-left="lucide-file-text" @click="openTemplates">Templates</Button>
+        <Button v-if="!draft.template" type="button" size="sm" :variant="!windowOpen && templateAllowed ? 'solid' : 'ghost'" icon-left="lucide-file-text" @click="openTemplates">{{ windowOpen ? 'Templates' : 'Choose template' }}</Button>
         <Button v-if="(canReply && !draft.template && !draft.attachment) || (boot.is_manager && boot.mode === 'Dummy')" type="button" size="sm" variant="ghost" icon="lucide-ellipsis" aria-label="Message tools" title="Message tools" @click="dialog = 'options'" />
-        <Button class="ml-auto" variant="solid" icon-left="lucide-send" type="submit" aria-label="Queue WhatsApp" :loading="sending" :disabled="!canSend">
+        <Button v-if="windowOpen || draft.template" class="ml-auto" variant="solid" icon-left="lucide-send" type="submit" aria-label="Queue WhatsApp" :loading="sending" :disabled="!canSend">
           <span class="wa-send-long">Queue WhatsApp</span><span class="wa-send-short">Queue</span>
         </Button>
       </div>

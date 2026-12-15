@@ -167,6 +167,8 @@ watch([filters, mode], ([, nextMode], [, oldMode]) => {
   debounce = setTimeout(load, 230)
 }, { deep: true })
 watch(() => props.initialFilters, () => {
+  const view = saved.value.find(item => item.label === props.initialFilters?.savedView)
+  if (view) return applyView(view)
   filters.value = { view: 'all', sort: 'updated', ...routeFilters() }
 })
 watch(() => props.revision, load)
@@ -181,7 +183,11 @@ function handleSearchKey(event) {
 onMounted(async () => {
   window.addEventListener('keydown', handleSearchKey)
   load()
-  try { saved.value = await call('lead_workspace.saved_views') }
+  try {
+    saved.value = await call('lead_workspace.saved_views')
+    const view = saved.value.find(item => item.label === props.initialFilters?.savedView)
+    if (view) applyView(view)
+  }
   catch (err) { error.value = err.message }
 })
 onUnmounted(() => {
@@ -412,7 +418,7 @@ function cell(row, field) {
             <div v-for="row in csvPreview" :key="row.row" class="border-b border-outline-gray-1 px-3 py-2 text-sm">{{ row.name }} <span v-if="row.duplicates">· {{ row.duplicates }} possible matches</span></div>
           </div>
         </template>
-        <div class="flex justify-end gap-2 pt-2">
+        <div class="form-actions">
           <Button type="button" variant="outline" :disabled="saving" @click="modal = ''">Cancel</Button>
           <Button type="submit" variant="solid" :loading="saving" :disabled="(modal === 'import' && !csvText) || (modal === 'stage' && (!stageChange?.stage || stageChange.stage === 'Not interested' && !lostReason)) || (modal === 'save' && !label.trim())">
             {{ modal === 'stage' ? 'Confirm stage' : modal === 'save' ? 'Save view' : modal === 'delete' ? 'Remove view' : csvPreview ? 'Confirm import' : 'Preview import' }}

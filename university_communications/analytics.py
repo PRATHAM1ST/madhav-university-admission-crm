@@ -5,6 +5,7 @@ import frappe
 from frappe.utils import cint, get_system_timezone, now_datetime
 
 from university_communications.api import checked_text
+from university_communications.domain import STAGES
 from university_communications.permissions import require_manager, visible_lead_select
 from university_communications.performance import period, team
 
@@ -27,11 +28,15 @@ WORKLOAD = f"""{ACTIVE_LEAD} and exists (
 )"""
 
 
-def _scope(start, end, programme, intake, counsellor, source, campus, team_filter):
+def _scope(start, end, programme, intake, counsellor, source, campus, team_filter, stage, channel):
     require_manager()
     first, last = period(start, end)
     params = {"start": first, "stop": last + timedelta(days=1), "now": now_datetime(),
-              "counsellor": checked_text(counsellor, "Counsellor", 140, required=False)}
+              "counsellor": checked_text(counsellor, "Counsellor", 140, required=False),
+              "stage": checked_text(stage, "Stage", 140, required=False),
+              "channel": checked_text(channel, "Channel", 40, required=False)}
+    if (params["stage"] and params["stage"] not in STAGES) or (params["channel"] and params["channel"] not in CHANNELS):
+        frappe.throw("Choose a valid stage and communication channel.")
     filters = {"programme": programme, "intake": intake, "source": source, "campus": campus, "team": team_filter}
     fields = {**DIMENSIONS, **{key: field for key, field in OPTIONAL_DIMENSIONS.items()
                                if frappe.db.has_column("CRM Lead", field)}}
@@ -42,8 +47,16 @@ def _scope(start, end, programme, intake, counsellor, source, campus, team_filte
 
     # Compose Frappe's permission-filtered lead query so aggregate counts and lists share the same boundary.
     visible = visible_lead_select(["name", "lead_name", "lead_owner", "uc_stage", "creation", *fields.values()])
-    where = " and ".join(f"`{field}`=%({key})s" for key, field in fields.items() if params[key]) or "1=1"
-    base = f"with visible as ({visible}), leads as (select * from visible where {where})"
+    conditions = [f"`{field}`=%({key})s" for key, field in fields.items() if params[key]]
+    if params["stage"]:
+        conditions.append("""coalesce(nullif(case when exists (
+                select 1 from `tabUC Access Audit` a where a.lead=visible.name and a.action='Stage changed'
+                    and a.occurred_at >= %(stop)s
+            ) then (
+                select a.before_value from `tabUC Access Audit` a where a.lead=visible.name and a.action='Stage changed'
+                    and a.occurred_at >= %(stop)s order by a.occurred_at, a.creation, a.name limit 1
+            ) else visible.uc_stage end,''), 'New')=%(stage)s""")
+    base = f"with visible as ({visible}), leads as (select * from visible where {' and '.join(conditions) or '1=1'})"
     return base, fields, params, first, last
 
 
@@ -120,13 +133,15 @@ COMMUNICATION_DATA = f""",
             coalesce(c.start_time,c.creation), null, c.duration, 1
         from `tabCRM Call Log` c join leads l on l.name=c.reference_docname
         where c.type='Incoming' and c.reference_doctype='CRM Lead'
+            and c.status<>'Queued'
             and coalesce(c.start_time,c.creation) >= %(start)s and coalesce(c.start_time,c.creation) < %(stop)s
         union all
         select e.name, e.lead, 'WhatsApp', 'Incoming', null, e.occurred_at, null, null, 1
         from received_whatsapp e where e.first_receipt=1 and e.occurred_at >= %(start)s
     ),
     communications as (
-        select * from activity where %(counsellor)s='' or actor=%(counsellor)s
+        select * from activity where (%(counsellor)s='' or actor=%(counsellor)s)
+            and (%(channel)s='' or channel=%(channel)s)
     ),
     delivered_whatsapp as (
         select a.lead, min(coalesce(e.occurred_at, a.occurred)) as first_delivery
@@ -194,8 +209,13 @@ FOLLOWUP_DATA = """,
 
 
 @frappe.whitelist(methods=["GET"])
-def dashboard(start=None, end=None, programme=None, intake=None, counsellor=None, source=None, campus=None, team=None):
-    base, fields, params, first, last = _scope(start, end, programme, intake, counsellor, source, campus, team)
+def dashboard(start=None, end=None, programme=None, intake=None, counsellor=None, source=None, campus=None, team=None,
+              stage=None, channel=None):
+    """Read the manager dashboard metrics for the chosen reporting period.
+
+    :sample: {"start": "2026-11-01", "end": "2026-11-30"}
+    """
+    base, fields, params, first, last = _scope(start, end, programme, intake, counsellor, source, campus, team, stage, channel)
     admissions = _run(base, f"select {_counts(ADMISSIONS)} from admissions", params, ADMISSIONS_DATA)[0]
     admissions["conversion"] = _rate(admissions.admitted, admissions.total)
     options = _run(base, " union all ".join(
@@ -344,8 +364,13 @@ CAMPAIGN_COUNTS = """,
 
 @frappe.whitelist(methods=["GET"])
 def drilldown(metric, value=None, offset=0, start=None, end=None, programme=None, intake=None, counsellor=None,
-              source=None, campus=None, team=None):
-    base, _fields, params, _first, _last = _scope(start, end, programme, intake, counsellor, source, campus, team)
+              source=None, campus=None, team=None, stage=None, channel=None):
+    """Read the records behind a dashboard metric.
+
+    :param value: Metric-specific filter. For the stage metric, enter an admissions stage.
+    :sample: {"metric": "stage", "value": "Interested", "start": "2026-11-01", "end": "2026-11-30"}
+    """
+    base, _fields, params, _first, _last = _scope(start, end, programme, intake, counsellor, source, campus, team, stage, channel)
     params.update(offset=max(0, cint(offset)), value=str(value or "")[:140])
     admissions_rules = {**ADMISSIONS, "conversion": ADMISSIONS["admitted"], "stage": "stage=%(value)s",
                         "programme": "coalesce(uc_programme,'')=%(value)s", "source": "coalesce(uc_source_label,'')=%(value)s",

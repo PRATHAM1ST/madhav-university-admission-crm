@@ -4,17 +4,19 @@ import { Alert, Badge, Button, FormControl, Icon, Select, Spinner, TabButtons, T
 import WorkspaceDialog from './WorkspaceDialog.vue'
 import { call, tone } from './api'
 
-const props = defineProps({ leadId: String, manager: Boolean, compact: Boolean, allowInterest: Boolean, revision: Number })
+const props = defineProps({ leadId: String, manager: Boolean, compact: Boolean, allowInterest: Boolean, revision: Number,
+  initialResource: String, initialSearch: String, initialProgramme: String, personalNote: Boolean,
+  createNote: Boolean, initialArchived: String })
 const emit = defineEmits(['queued', 'interest', 'note-saved'])
 const data = ref(null)
 const personal = ref(null)
-const tab = ref('library')
-const programme = ref(null)
+const tab = ref(props.personalNote ? 'notes' : 'library')
+const programme = ref(props.initialProgramme || null)
 const kind = ref('')
-const search = ref('')
+const search = ref(props.initialSearch || '')
 const offset = ref(0)
-const archived = ref('0')
-const expanded = ref('')
+const archived = ref(props.initialArchived === '1' ? '1' : '0')
+const expanded = ref(props.initialResource || '')
 const prepared = ref('')
 const template = ref('')
 const noteDraft = ref(null)
@@ -128,7 +130,13 @@ watch(search, () => {
   timer = setTimeout(load, 220)
 })
 watch(() => props.revision, () => load())
-onMounted(load)
+onMounted(async () => {
+  if (props.personalNote) {
+    data.value = await call('knowledge.library').catch(() => null)
+  }
+  await load()
+  if (props.createNote) editNote()
+})
 onUnmounted(() => {
   revision++
   clearTimeout(timer)
@@ -307,7 +315,7 @@ function editResource(row) {
         <FormControl v-model="noteDraft.title" label="Note title" maxlength="120" />
         <label class="grid gap-1.5 text-sm font-medium">Note programme<Select v-model="noteDraft.programme" :options="manageProgrammeOptions" /></label>
         <label class="grid gap-1.5 text-sm font-medium">Personal note<Textarea v-model="noteDraft.body" maxlength="4000" :rows="4" /></label>
-        <div class="flex flex-wrap justify-end gap-2"><Button variant="ghost" :disabled="busy" @click="noteDraft = null">Cancel</Button><Button variant="solid" :loading="busy" :disabled="!noteDraft.title.trim() || !noteDraft.body.trim()" @click="saveNote(noteDraft)">Save personal note</Button></div>
+        <div class="form-actions"><Button variant="ghost" :disabled="busy" @click="noteDraft = null">Cancel</Button><Button variant="solid" :loading="busy" :disabled="!noteDraft.title.trim() || !noteDraft.body.trim()" @click="saveNote(noteDraft)">Save personal note</Button></div>
       </section>
 
       <template v-if="tab === 'programmes'">

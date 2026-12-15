@@ -19,13 +19,14 @@ def require_manager():
         frappe.throw("An admissions manager must perform this action.", frappe.PermissionError)
 
 
-def can_access_lead(name, user=None):
+def can_access_lead(name, user=None, *, for_update=False):
     user = user or frappe.session.user
     if user == "Guest":
         return False
     if is_manager(user):
         return True
-    return "Admissions Counsellor" in frappe.get_roles(user) and frappe.db.get_value("CRM Lead", name, "lead_owner") == user
+    return ("Admissions Counsellor" in frappe.get_roles(user)
+            and frappe.db.get_value("CRM Lead", name, "lead_owner", for_update=for_update) == user)
 
 
 def require_lead(name, *, write=False, for_update=False):

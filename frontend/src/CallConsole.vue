@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Alert, Avatar, Badge, Button, Dialog, FormControl, Icon, Select, TabButtons, Textarea } from 'frappe-ui'
 import ReferencePanel from './ReferencePanel.vue'
 import { call, callDuration, date, plain, tone } from './api'
@@ -10,19 +10,29 @@ const props = defineProps({ lead: Object, initial: Object, blocked: String, outc
 const emit = defineEmits(['close', 'changed', 'shared'])
 const record = ref(props.initial)
 const mobilePane = ref('call')
-const knowledgeLead = computed(() => props.lead?.name || props.initial?.lead)
+const knowledgeLead = computed(() => props.lead?.name || record.value?.lead)
 const draftKey = props.initial?.id || props.lead?.name
 if (!callDrafts.has(draftKey)) callDrafts.set(draftKey, { outcome: '', note: '', followUp: '', stage: '', nextAction: '' })
 const draft = callDrafts.get(draftKey)
 const error = ref('')
 const busy = ref(false)
 const now = ref(Date.now())
+const linkedEnquiry = ref('')
+const identityEvidence = ref('')
+const linking = ref(false)
+const draftStatus = ref('')
+const draftName = computed(() => record.value?.assigned_to_me && !record.value?.outcome ? record.value?.call_log : '')
+let draftRevision = null
+let lastDraft = ''
+let draftTimer
+let draftWriting = false
 const preConnection = ['Queued', 'Dispatching', 'Accepted', 'Ringing']
 const final = ['Completed', 'No Answer', 'Busy', 'Failed']
-const canWrap = computed(() => final.includes(record.value?.state) && !!record.value?.call_log && !!record.value?.lead && !record.value?.outcome)
+const canWrap = computed(() => final.includes(record.value?.state) && record.value?.can_wrap && !record.value?.outcome)
 const canSave = computed(() => canWrap.value && draft.outcome && (draft.outcome !== 'Callback requested' || draft.followUp)
   && (draft.stage !== 'Not interested' || draft.lostReason))
 const active = computed(() => record.value?.state === 'In Progress')
+const canControl = computed(() => record.value?.can_control)
 const waiting = computed(() => preConnection.includes(record.value?.state))
 const incoming = computed(() => record.value?.direction === 'Incoming')
 const stateLabel = computed(() => ({ Accepted: 'Initiated', Dispatching: 'Starting call', Ringing: 'Ringing', 'In Progress': 'Connected', Unknown: 'Awaiting reconciliation' }[record.value?.state] || record.value?.state))
@@ -34,6 +44,56 @@ const elapsed = computed(() => {
 let timer
 let stopped = false
 const key = crypto.randomUUID()
+
+function draftValues(values) {
+  const fields = ['outcome', 'note', 'followUp', 'stage', 'nextAction', 'lostReason']
+  return Object.fromEntries(fields.map(name => [name, values[name]?.trim() || '']))
+}
+
+async function saveDraft() {
+  clearTimeout(draftTimer)
+  if (!draftName.value || draftRevision == null || draftWriting) return
+  const values = draftValues(draft)
+  const data = JSON.stringify(values)
+  if (data === lastDraft) return
+  const name = draftName.value
+  draftWriting = true
+  draftStatus.value = 'Saving draft…'
+  try {
+    const result = await call('calls.save_draft', { name, revision: draftRevision, values }, true)
+    if (name !== draftName.value) return
+    draftRevision = result.revision
+    lastDraft = data
+    draftStatus.value = 'Draft saved'
+  } catch (err) {
+    draftStatus.value = err.message
+    return
+  } finally {
+    draftWriting = false
+  }
+  if (!stopped && JSON.stringify(draftValues(draft)) !== lastDraft) saveDraft()
+}
+
+watch(draftName, async (name) => {
+  draftRevision = null
+  if (!name) return
+  try {
+    const result = await call('calls.draft', { name })
+    if (stopped || draftName.value !== name) return
+    const saved = draftValues(result.values)
+    const current = draftValues(draft)
+    if (!Object.values(current).some(Boolean)) Object.assign(draft, saved)
+    lastDraft = JSON.stringify(saved)
+    draftRevision = result.revision
+    if (Object.values(saved).some(Boolean)) draftStatus.value = 'Draft saved'
+    if (JSON.stringify(draftValues(draft)) !== lastDraft) saveDraft()
+  } catch (err) { draftStatus.value = err.message }
+}, { immediate: true })
+
+watch(draft, () => {
+  clearTimeout(draftTimer)
+  draftTimer = setTimeout(saveDraft, 600)
+})
 
 async function refresh(intent, retries = 0) {
   clearTimeout(timer)
@@ -91,6 +151,13 @@ const inbound = action => perform(async () => {
   record.value = await call('calls.inbound_action', { name: record.value.call_log, action }, true)
   emit('changed')
 })()
+const linkIntake = perform(async () => {
+  record.value = await call('calls.link_intake', {
+    name: record.value.call_log, lead: linkedEnquiry.value.trim(), evidence: identityEvidence.value,
+  }, true)
+  linking.value = false
+  emit('changed', 'Enquiry linked to call')
+})
 const save = perform(async () => {
   if (!canSave.value) return
   await call('calls.wrap_up', {
@@ -99,6 +166,7 @@ const save = perform(async () => {
     stage: draft.stage || null, next_action: draft.nextAction,
     lost_reason: draft.stage === 'Not interested' ? draft.lostReason : null,
   }, true)
+  draftRevision = null
   callDrafts.delete(record.value.id || draftKey)
   emit('changed', 'Call summary saved')
   emit('close')
@@ -110,6 +178,7 @@ onMounted(() => {
 const clock = setInterval(() => now.value = Date.now(), 1000)
 onUnmounted(() => {
   stopped = true
+  saveDraft()
   clearTimeout(timer)
   clearInterval(clock)
 })
@@ -153,13 +222,21 @@ onUnmounted(() => {
               <span v-if="active || elapsed != null" class="font-medium tabular-nums">{{ callDuration(elapsed) }}</span>
             </div>
             <p v-if="record.route" class="text-sm text-ink-gray-6">{{ record.route }}</p>
+            <div v-if="incoming && canControl && !record.lead && !record.outcome && (active || record.state === 'Completed')" class="grid gap-2">
+              <Button type="button" variant="outline" icon-left="lucide-link-2" :aria-expanded="linking" @click="linking = !linking">Link existing enquiry</Button>
+              <template v-if="linking">
+                <FormControl v-model="linkedEnquiry" label="Enquiry ID" maxlength="140" />
+                <FormControl v-model="identityEvidence" label="How did you confirm the caller’s identity?" maxlength="500" />
+                <Button type="button" variant="solid" :loading="busy" :disabled="!linkedEnquiry.trim() || !identityEvidence.trim()" @click="linkIntake">Confirm link</Button>
+              </template>
+            </div>
             <p v-if="record.reason && ['Unknown', 'Failed', 'Suppressed', 'Cancelled'].includes(record.state)" class="text-sm text-ink-gray-6">{{ record.reason }}</p>
-            <Button v-if="active" theme="red" variant="solid" icon-left="lucide-phone-off" :loading="busy" @click="end">End call</Button>
-            <div v-if="incoming && waiting" class="flex flex-wrap gap-2">
+            <Button v-if="active && canControl" theme="red" variant="solid" icon-left="lucide-phone-off" :loading="busy" @click="end">End call</Button>
+            <div v-if="incoming && waiting && canControl" class="flex flex-wrap gap-2">
               <Button variant="solid" icon-left="lucide-phone" :loading="busy" @click="inbound('Answer')">Answer call</Button>
               <Button variant="outline" :disabled="busy" @click="inbound('Miss')">Mark missed</Button>
             </div>
-            <Button v-else-if="waiting" variant="outline" icon-left="lucide-refresh-cw" :loading="busy" @click="sync">Refresh status</Button>
+            <Button v-else-if="waiting && record.intent" variant="outline" icon-left="lucide-refresh-cw" :loading="busy" @click="sync">Refresh status</Button>
             <Button v-if="record.state === 'Queued'" variant="outline" :disabled="busy" @click="cancel">Cancel queued call</Button>
             <div class="grid gap-2 border-t border-outline-gray-1 pt-3">
               <h3 class="flex items-center gap-2 font-medium"><Icon name="lucide-headphones" class="size-4" />Recording</h3>
@@ -178,7 +255,8 @@ onUnmounted(() => {
             <p v-if="record.note" class="whitespace-pre-wrap break-words text-sm">{{ plain(record.note) }}</p>
             <p v-if="record.follow_up" class="text-sm text-ink-gray-6">Follow-up {{ date(record.follow_up, true) }} IST</p>
           </template>
-          <template v-else-if="!record || (record.lead && (active || waiting || canWrap || record.state === 'Unknown'))">
+          <template v-else-if="!record || canWrap || (canControl && (active || waiting || record.state === 'Unknown'))">
+            <p v-if="draftStatus" class="text-xs text-ink-gray-6" role="status">{{ draftStatus }}</p>
             <label class="grid gap-2 text-sm font-medium">Counselling notes
               <Textarea v-model="draft.note" :rows="4" maxlength="1700" placeholder="Questions, advice and agreed next steps" />
             </label>
@@ -186,15 +264,15 @@ onUnmounted(() => {
               <Select v-model="draft.outcome" :options="[{ label: 'Choose an outcome', value: '' }, ...outcomes]" />
             </label>
             <FormControl v-model="draft.followUp" label="Follow-up time (IST)" type="datetime" />
-            <label class="grid gap-2 text-sm font-medium">Update admission stage
+            <label v-if="knowledgeLead" class="grid gap-2 text-sm font-medium">Update admission stage
               <Select v-model="draft.stage" :options="[{ label: 'Keep current stage', value: '' }, ...stages]" />
             </label>
             <label v-if="draft.stage === 'Not interested'" class="grid gap-2 text-sm font-medium">Closed enquiry reason
               <Select v-model="draft.lostReason" :options="lostReasons" />
             </label>
-            <FormControl v-model="draft.nextAction" label="Next action" maxlength="160" />
+            <FormControl v-if="knowledgeLead" v-model="draft.nextAction" label="Next action" maxlength="160" />
           </template>
-          <p v-else class="text-sm text-ink-gray-6">{{ record.lead ? 'Notes are available when this call has a final status and a call log.' : 'Counselling notes require a linked enquiry.' }}</p>
+          <p v-else class="text-sm text-ink-gray-6">The call’s assigned counsellor can save its summary after the call ends.</p>
         </section>
       </div>
       </form>
@@ -205,7 +283,7 @@ onUnmounted(() => {
       </div>
     </div>
     <template #actions>
-      <div class="flex flex-wrap justify-end gap-2">
+      <div class="flex flex-wrap justify-end gap-3">
         <Button variant="outline" :disabled="busy" @click="emit('close')">{{ active || waiting || record?.state === 'Unknown' ? 'Minimize' : 'Close' }}</Button>
         <Button v-if="!record" variant="solid" type="submit" form="call-console-form" :disabled="!!blocked" :loading="busy" icon-left="lucide-phone">Start call</Button>
         <Button v-else-if="canWrap" variant="solid" type="submit" form="call-console-form" :disabled="!canSave" :loading="busy">Save call summary</Button>

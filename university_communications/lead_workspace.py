@@ -152,6 +152,27 @@ def results(options, offset, limit, *, counts=False):
 
 @frappe.whitelist()
 def list_view(offset=0, include_counts=1, **options):
+    """List leads using saved views, sorting and workspace filters.
+
+    :option view: Saved view key. Use all for all accessible leads or mine for assigned leads.
+    :example view: "all"
+    :option sort: Sort order key. Use updated, newest, name, or due.
+    :example sort: "updated"
+    :option search: Search across the fields shown in the lead list.
+    :example search: "Asha"
+    :option stage: Admissions stage filter.
+    :option priority: Lead priority filter.
+    :option programme: Admissions programme filter.
+    :option intake: Admission cycle filter.
+    :option source: Enquiry source filter.
+    :option city: Applicant city filter.
+    :option campus: Applicant campus filter.
+    :option owner: Frappe user ID of the assigned counsellor.
+    :example owner: "counsellor@example.test"
+    :option start: First enquiry creation date to include.
+    :option end: Last enquiry creation date to include.
+    :sample: {"view": "all", "sort": "updated", "search": "Asha"}
+    """
     require_staff()
     rows, counts = results(options, max(0, cint(offset)), PAGE_SIZE + 1, counts=bool(cint(include_counts)))
     return {"items": rows[:PAGE_SIZE], "has_more": len(rows) > PAGE_SIZE, "counts": counts}
@@ -192,6 +213,11 @@ def move(name, stage, previous=None, lost_reason=None):
 
 @frappe.whitelist(methods=["POST"])
 def bulk_move(leads, stage, lost_reason=None):
+    """Move selected enquiries to an admissions stage.
+
+    :param leads: Object mapping each CRM Lead ID to the stage shown before the move.
+    :example leads: {"CRM-LEAD-DEMO-0001": "New"}
+    """
     require_manager()
     values = parse(leads)
     if not isinstance(values, dict) or not 1 <= len(values) <= PAGE_SIZE or not all(isinstance(value, str) for value in values.values()):
@@ -293,6 +319,14 @@ def delete_view(label):
 
 @frappe.whitelist()
 def export_csv(**options):
+    """Export accessible leads to CSV using the lead workspace filters.
+
+    :option search: Search text to narrow the export.
+    :example search: "Asha"
+    :option programme: Admissions programme filter.
+    :option stage: Admissions stage filter.
+    :sample: {"search": "Asha"}
+    """
     require_manager()
     if not frappe.has_permission("CRM Lead", "export"):
         frappe.throw("You do not have lead export permission.", frappe.PermissionError)
@@ -311,6 +345,11 @@ def export_csv(**options):
 
 @frappe.whitelist(methods=["POST"])
 def import_csv(content, confirmed=0):
+    r"""Preview or import a CSV of enquiries.
+
+    :param content: CSV text with a header row. first_name, programme, and phone are required columns.
+    :example content: "first_name,programme,phone\nAsha,B.Tech Computer Science,+12025550123\n"
+    """
     require_manager()
     if not isinstance(content, str) or not 0 < len(content) <= 100000:
         frappe.throw("Choose a CSV file smaller than 100 KB.")

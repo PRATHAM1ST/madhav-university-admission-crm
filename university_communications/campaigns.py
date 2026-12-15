@@ -188,6 +188,13 @@ def audience_options():
 
 @frappe.whitelist(methods=["POST"])
 def save_campaign(title, template, leads=None, name=None, purpose=None, channel=None, filters=None, scheduled_at=None):
+    """Create or update a campaign draft.
+
+    :param leads: Fixed audience of CRM Lead IDs. Supply this or filters.
+    :param filters: Object defining the audience when leads is omitted.
+    :param name: Campaign record ID when editing. Omit to create a new draft.
+    :sample: {"title": "Application deadline reminder", "leads": ["CRM-LEAD-DEMO-0001"], "channel": "WhatsApp"}
+    """
     require_manager()
     title = checked_text(title, "Campaign title", 140)
     tpl = frappe.get_doc("UC Template", template)

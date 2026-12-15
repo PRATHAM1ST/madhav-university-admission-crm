@@ -85,6 +85,13 @@ def task(name):
 
 @frappe.whitelist(methods=["POST"])
 def create_task(lead, due, kind="Follow-up", priority="Medium", notes="", request_key=None):
+    """Create an admissions follow-up task.
+
+    :param kind: Follow-up category for the counsellor's work queue.
+    :example kind: "Follow-up"
+    :choices kind: ["Follow-up", "Callback", "Appointment", "Application deadline", "Missing documents"]
+    :sample: {"notes": "Ask whether the documents are ready."}
+    """
     applicant = require_lead(lead, write=True, for_update=True)
     if not applicant.lead_owner:
         frappe.throw("Assign this enquiry before scheduling a follow-up.")

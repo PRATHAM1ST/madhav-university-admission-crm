@@ -12,7 +12,15 @@ PAGE_SIZE = 50
 
 
 @frappe.whitelist()
-def timeline(lead, kind="", actor="", start="", end="", before=""):
+def timeline(lead, kind="", actor="", start="", end="", before="", focus=""):
+    """List the activity recorded for one admissions lead.
+
+    :param kind: Filter to one activity type. Leave empty to see all activity.
+    :choices kind: ["", "WhatsApp", "SMS", "Call", "Note", "Task", "Assignment", "Consent", "Stage", "Campaign", "Provider event"]
+    :param before: Cursor from the previous timeline response. Leave empty to start at the newest entry.
+    :param focus: Exact activity key to open from search. Leave empty to browse the timeline.
+    :sample: {"kind": "Note"}
+    """
     require_lead(lead)
     if kind and kind not in TYPES:
         frappe.throw("Choose an activity type.")
@@ -30,6 +38,8 @@ def timeline(lead, kind="", actor="", start="", end="", before=""):
         "lead": lead, "kind": kind, "actor": actor, "match_actor": f"%{actor}%",
         "start": start_at, "end": end_before, "cursor": get_datetime(cursor_time) if cursor_time else None,
         "key": cursor_id, "limit": PAGE_SIZE + 1, "manager": is_manager(),
+        "focus": checked_text(focus, "Activity entry", 160, required=False),
+        "crm_notes": bool(frappe.has_permission("FCRM Note", "read")),
     }
     items = frappe.db.sql("""
         select entries.*, coalesce(u.full_name, entries.actor_id, 'Applicant') as actor
@@ -61,8 +71,19 @@ def timeline(lead, kind="", actor="", start="", end="", before=""):
                    'Added', note.content, note.name, 'Comment', null
             from `tabComment` note
             where note.reference_doctype='CRM Lead' and note.reference_name=%(lead)s and note.comment_type='Comment'
-                  and not exists (select 1 from `tabCRM Call Log` log
-                                  where log.reference_docname=%(lead)s and log.uc_call_comment=note.name)
+                  and (%(focus)s=concat('note-', note.name) or not exists (
+                      select 1 from `tabCRM Call Log` log
+                       where log.reference_docname=%(lead)s and log.uc_call_comment=note.name))
+            union all
+            select concat('crm-note-', n.name), n.creation, 'Note', n.owner, 'Added',
+                   concat(n.title, '\n', coalesce(n.content,'')), n.name, 'FCRM Note', null
+            from `tabFCRM Note` n where n.reference_doctype='CRM Lead' and n.reference_docname=%(lead)s
+                   and %(focus)s!='' and %(crm_notes)s
+            union all
+            select concat('email-', c.name), c.creation, 'Email', c.owner, c.sent_or_received,
+                   concat(coalesce(c.subject,''), '\n', coalesce(c.content,'')), c.name, 'Email', null
+            from `tabCommunication` c where c.reference_doctype='CRM Lead' and c.reference_name=%(lead)s
+                  and c.communication_medium='Email' and c.communication_type='Communication' and %(focus)s!=''
             union all
             select concat('todo-', task.name), task.creation, 'Task', task.owner,
                    'Scheduled', task.description, task.name, 'ToDo', null
@@ -103,6 +124,7 @@ def timeline(lead, kind="", actor="", start="", end="", before=""):
         ) entries
         left join `tabUser` u on entries.actor_id=u.name
         where (%(kind)s='' or entries.kind=%(kind)s)
+          and (%(focus)s='' or entries.activity_key=%(focus)s)
           and (%(actor)s='' or coalesce(u.full_name, entries.actor_id,
                   case when entries.kind!='Provider event' then 'Applicant'
                        when entries.content like '%% manager reconciliation' then 'Admissions manager'

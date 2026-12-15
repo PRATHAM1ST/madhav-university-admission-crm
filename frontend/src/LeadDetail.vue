@@ -11,7 +11,7 @@ import { call, tone } from './api'
 import { layouts, panelTitles, workspaceContext } from './leadWorkspace'
 
 defineOptions({ components: { LeadPanel } })
-const props = defineProps({ data: Object, boot: Object, sending: Boolean, initialPanel: String })
+const props = defineProps({ data: Object, boot: Object, sending: Boolean, initialPanel: String, panelJump: String })
 const emit = defineEmits(['action', 'update', 'send', 'refresh', 'templates'])
 const lead = computed(() => props.data.lead)
 provide(workspaceContext, {
@@ -41,7 +41,7 @@ if (!layouts.has(user)) layouts.set(user, { value: undefined, saving: Promise.re
 const saved = layouts.get(user)
 desktopQuery.addEventListener('change', onResize)
 onMounted(() => props.initialPanel && goToSection(props.initialPanel))
-watch(() => props.initialPanel, panel => panel && goToSection(panel), { flush: 'post' })
+watch([() => props.initialPanel, () => props.panelJump], ([panel]) => panel && goToSection(panel), { flush: 'post' })
 
 function onResize(event) {
   desktop.value = event.matches

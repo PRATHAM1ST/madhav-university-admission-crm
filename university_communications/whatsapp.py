@@ -4,17 +4,60 @@ from string import Formatter
 
 import frappe
 from frappe.defaults import get_user_default, set_user_default
-from frappe.utils import get_datetime
+from frappe.utils import cint, get_datetime
 
 from university_communications.api import checked_text
 from university_communications.demo import require_simulation
-from university_communications.permissions import require_lead, require_manager
+from university_communications.permissions import require_lead, require_manager, require_staff, visible_lead_select
 from university_communications.policy import audit
 from university_communications.providers import META_TOKEN, TEMPLATE_PATH, get_provider, meta_template_fixture
 
 PAGE_SIZE = 35
 TEMPLATE_FIELDS = ["name", "title", "template_revision_key", "category", "header_text", "body", "footer_text",
                    "quick_reply_buttons", "language", "approval_status", "provider_status"]
+
+
+@frappe.whitelist(methods=["GET"])
+def inbox(query="", offset=0):
+    """List permitted message conversations in the admissions inbox.
+
+    :param query: Filter conversations by applicant name or programme.
+    :example query: "Asha"
+    :sample: {"query": "Asha"}
+    """
+    require_staff()
+    query = checked_text(query, "Applicant search", 120, required=False)
+    visible = visible_lead_select(["name", "lead_name", "uc_programme"])
+    rows = frappe.db.sql(f"""
+        with visible as ({visible}),
+        scoped as (
+            select * from visible where lead_name like %(query)s or uc_programme like %(query)s
+        ),
+        messages as (
+            select o.name, o.lead, o.channel, o.creation, left(o.content, 160) as preview,
+                   o.state, 0 as incoming
+              from `tabUC Outbox` o join scoped l on l.name=o.lead
+             where o.channel in ('WhatsApp', 'SMS')
+            union all
+            select e.name, e.lead, e.channel, e.creation, left(e.content, 160), null, 1
+              from `tabUC Provider Event` e join scoped l on l.name=e.lead
+             where e.channel='WhatsApp' and e.event_type='Incoming' and e.processing_state='Processed'
+        ),
+        threads as (
+            select *, row_number() over (partition by lead, channel order by creation desc, incoming desc, name desc) as row_rank,
+                   max(case when incoming=1 then creation end) over (partition by lead, channel) as last_incoming
+              from messages
+        )
+        select t.lead, t.channel, t.creation, t.preview, t.state, t.incoming, t.last_incoming,
+               l.lead_name, l.uc_programme
+          from threads t join scoped l on l.name=t.lead where t.row_rank=1
+         order by t.creation desc, t.lead, t.channel limit %(size)s offset %(offset)s
+    """, {"query": f"%{query}%", "size": PAGE_SIZE + 1, "offset": max(0, min(cint(offset), 10000))}, as_dict=True)
+    for row in rows[:PAGE_SIZE]:
+        latest = row.pop("last_incoming")
+        last_read = get_user_default(f"uc_whatsapp_read:{row.lead}") if latest else None
+        row.unread = bool(latest and (not last_read or latest > get_datetime(last_read)))
+    return {"items": rows[:PAGE_SIZE], "has_more": len(rows) > PAGE_SIZE}
 
 
 @frappe.whitelist()

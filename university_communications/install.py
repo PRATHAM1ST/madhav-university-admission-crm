@@ -60,6 +60,11 @@ def after_migrate():
         {"fieldname": "uc_call_comment", "label": "Counselling note", "fieldtype": "Link", "options": "Comment", "read_only": 1},
         {"fieldname": "uc_call_follow_up", "label": "Callback due", "fieldtype": "Datetime", "read_only": 1},
         {"fieldname": "uc_wrap_hash", "label": "Call summary key", "fieldtype": "Data", "hidden": 1, "read_only": 1},
+        {"fieldname": "uc_queue_until", "label": "Simulated wait deadline", "fieldtype": "Datetime", "hidden": 1, "read_only": 1},
+        {"fieldname": "uc_offer_until", "label": "Simulated offer deadline", "fieldtype": "Datetime", "hidden": 1, "read_only": 1},
+        {"fieldname": "uc_intake_note", "label": "Unlinked call note", "fieldtype": "Small Text", "read_only": 1},
+        {"fieldname": "uc_call_draft", "label": "Agent draft", "fieldtype": "Long Text", "hidden": 1, "permlevel": 1, "read_only": 1},
+        {"fieldname": "uc_call_draft_revision", "label": "Agent draft revision", "fieldtype": "Int", "hidden": 1, "permlevel": 1, "read_only": 1},
     ]}, update=True)
     for dt, columns in [("UC Outbox", ["state", "creation"]), ("UC Endpoint", ["lead", "channel"]), ("UC Consent Event", ["endpoint", "creation"]), ("UC Provider Event", ["lead", "creation"]), ("UC Campaign Recipient", ["campaign", "lead"])]:
         frappe.db.add_index(dt, columns)
@@ -69,6 +74,7 @@ def after_migrate():
         ("UC Outbox", ["requested_by", "creation"]),
         ("UC Provider Event", ["outbox", "occurred_at"]),
         ("CRM Call Log", ["receiver", "start_time"]),
+        ("CRM Call Log", ["medium", "type", "status", "start_time"]),
         ("ToDo", ["uc_completed_by", "uc_completed_at"]),
         ("UC Access Audit", ["actor", "occurred_at"]),
         ("UC Access Audit", ["subject_user", "occurred_at"]),

@@ -2,7 +2,7 @@
 import frappe
 from frappe.utils import cint
 
-from university_communications.api import queue_intent, render_for_lead
+from university_communications.api import queue_intent, render_for_lead, sms_preview_key
 from university_communications.domain import sms_segments
 from university_communications.permissions import require_lead
 from university_communications.policy import endpoint_for, template_fingerprint
@@ -13,7 +13,7 @@ PAISE_PER_SEGMENT = 20
 @frappe.whitelist()
 def preview(lead, template):
     applicant = require_lead(lead)
-    endpoint = frappe.db.get_value("UC Endpoint", endpoint_for(lead, "SMS") or "", ["provider_account", "phone_e164"], as_dict=True)
+    endpoint = frappe.db.get_value("UC Endpoint", endpoint_for(lead, "SMS") or "", ["name", "provider_account", "phone_e164"], as_dict=True)
     doc = frappe.get_doc("UC Template", template)
     doc.check_permission("read")
     if (not endpoint or doc.channel != "SMS" or doc.approval_status != "Approved"
@@ -21,7 +21,9 @@ def preview(lead, template):
         frappe.throw("Choose an approved SMS template for the verified SMS recipient.")
     content, variables = render_for_lead(doc, applicant)
     sizing = sms_segments(content)
-    return {"recipient": endpoint.phone_e164, "body": content, "variables": variables, "sender": doc.dlt_header,
+    return {"recipient": endpoint.phone_e164, "endpoint": endpoint.name,
+            "preview_key": sms_preview_key(doc, endpoint.name, content),
+            "body": content, "variables": variables, "sender": doc.dlt_header,
             "entity": doc.dlt_pe_id, "template_id": doc.dlt_content_id, "characters": len(content), **sizing,
             "cost_paise": sizing["segments"] * PAISE_PER_SEGMENT}
 

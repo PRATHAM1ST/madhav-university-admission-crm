@@ -5,7 +5,7 @@ import uuid
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime
-from university_communications import activity, api, assignments, calls, campaigns, consent, diagnostics, native, sms, whatsapp, whatsapp_media
+from university_communications import activity, api, assignments, calls, campaigns, consent, developer, diagnostics, native, search, sms, whatsapp, whatsapp_media
 from university_communications.dispatch import dispatch_intent, sweep
 from university_communications.events import apply_receipt, emit_dummy_receipt
 from university_communications.install import seed_configuration
@@ -206,7 +206,10 @@ class TestCommunications(FrappeTestCase):
         preview = sms.preview(self.lead, template)
         self.assertEqual(preview["recipient"], "+919999999999")
         self.assertEqual(preview["sender"], "DEMO")
-        rejected = self.send(channel="SMS", template=template, scenario="Rejected")["name"]
+        with self.assertRaisesRegex(frappe.ValidationError, "SMS preview changed"):
+            self.send(channel="SMS", template=template, preview_key="stale")
+        rejected = self.send(channel="SMS", template=template, scenario="Rejected",
+                             expected_endpoint=preview["endpoint"], preview_key=preview["preview_key"])["name"]
         self.assertEqual(dispatch_intent(rejected), "Failed")
         self.assertTrue(sms.history(self.lead)["items"][0].can_retry)
         retried = sms.retry(rejected)
@@ -326,11 +329,21 @@ class TestCommunications(FrappeTestCase):
             apply_receipt(name, "Delivered", self.prefix)
 
     def test_closed_reply_window_and_inbound_stop(self):
+        def operations():
+            return next(row.operations for row in consent.summaries(self.lead) if row.channel == "WhatsApp")
+
+        self.assertTrue(operations()["template"]["allowed"])
+        self.assertEqual(operations()["text"]["reason_code"], "WINDOW_CLOSED")
+        endpoint = consent.current_endpoint(self.lead, "WhatsApp")
+        frappe.db.set_value("UC Endpoint", endpoint, "last_customer_message_at", now_datetime() - timedelta(hours=24))
+        self.assertFalse(operations()["text"]["allowed"])
         with self.assertRaises(frappe.ValidationError):
             self.send(template=None, operation="Reply", content="Hello")
         self.incoming(self.lead, "Hello")
+        self.assertTrue(operations()["attachment"]["allowed"])
         self.assertEqual(self.send(template=None, operation="Reply", content="Hello")["state"], "Queued")
         self.incoming(self.lead, "STOP")
+        self.assertFalse(operations()["template"]["allowed"])
         with self.assertRaises(frappe.ValidationError):
             self.send(idempotency_key="after-stop", template=None, operation="Reply", content="Hello again")
 
@@ -476,6 +489,82 @@ class TestCommunications(FrappeTestCase):
         self.assertEqual(calls.inbound_action(name, "Answer")["state"], "In Progress")
         self.assertEqual(calls.inbound_action(name, "End")["recording"], "Ready")
         self.assertIsNone(calls.active_call()["record"])
+
+    def test_busy_owner_waits_and_is_offered_call_when_free(self):
+        intent = self.send(channel="Voice", template=None, operation="Call", scenario="Connected")["name"]
+        frappe.set_user(self.users[2])
+        inbound = calls.simulate_inbound("+919999999999", self.prefix, "Ringing")
+        self.assertEqual(inbound["state"], "Waiting")
+        frappe.set_user(self.users[1])
+        self.assertFalse(calls.call_center()["waiting"])
+        with self.assertRaises(frappe.PermissionError):
+            calls.inbound_action(inbound["call_log"], "Answer")
+        frappe.set_user(self.users[0])
+        self.assertEqual(calls.call_center()["waiting"][0].name, inbound["call_log"])
+        api.cancel_intent(intent)
+        calls.sweep_waiting()
+        self.assertFalse(calls.call_center()["waiting"])
+        self.assertEqual(calls.call_center()["active"][0]["id"], inbound["call_log"])
+        name = inbound["call_log"]
+        self.assertEqual(calls.inbound_action(name, "Answer")["state"], "In Progress")
+        self.assertEqual(calls.inbound_action(name, "Answer")["state"], "In Progress")
+        calls.inbound_action(name, "End")
+        self.assertEqual(calls.call_center()["wrap_up"][0]["call_log"], name)
+
+    def test_unlinked_call_is_available_only_to_its_agent_for_intake(self):
+        frappe.set_user(self.users[2])
+        inbound = calls.simulate_inbound("+910000000042", self.prefix, "Ringing")
+        name = inbound["call_log"]
+        self.unlinked_calls.append(name)
+        self.assertIsNone(inbound["lead"])
+        self.assertEqual(inbound["state"], "Ringing")
+        agent = frappe.db.get_value("CRM Call Log", name, "receiver")
+        frappe.set_user(next(user for user in self.users[:2] if user != agent))
+        self.assertFalse(calls.call_center()["active"])
+        with self.assertRaises(frappe.PermissionError):
+            calls.inbound_action(name, "Answer")
+        with self.assertRaises(frappe.PermissionError):
+            calls.draft(name)
+        frappe.set_user(agent)
+        self.assertEqual(calls.call_center()["active"][0]["recipient"], "Number ending in 0042")
+        calls.inbound_action(name, "Answer")
+        self.assertEqual(calls.save_draft(name, 0, {"note": "Intake draft"})["revision"], 1)
+        self.assertEqual(calls.draft(name)["values"]["note"], "Intake draft")
+        with self.assertRaisesRegex(frappe.ValidationError, "changed in another tab"):
+            calls.save_draft(name, 0, {"note": "Replaced by a different tab"})
+        calls.inbound_action(name, "End")
+        self.assertTrue(calls.wrap_up(name, "Other", "Fictional intake note."))
+        self.assertEqual(frappe.db.get_value("CRM Call Log", name, "uc_intake_note"), "Fictional intake note.")
+        self.assertFalse(calls.call_center()["wrap_up"])
+        self.assertFalse(calls.draft(name)["values"])
+
+    def test_inbox_search_and_api_reference_follow_workspace_access(self):
+        self.incoming(self.lead, "Fictional inbox fixture")
+        self.assertIn(self.lead, [row["id"] for row in search.results(self.lead)["items"]])
+        self.assertIn(self.lead, [row.lead for row in whatsapp.inbox()["items"]])
+        frappe.set_user(self.users[1])
+        self.assertNotIn(self.lead, [row["id"] for row in search.results(self.lead)["items"]])
+        self.assertNotIn(self.lead, [row.lead for row in whatsapp.inbox()["items"]])
+        with self.assertRaises(frappe.PermissionError):
+            developer.contract()
+        frappe.set_user(self.users[2])
+        self.assertIn("/api/method/university_communications.calls.call_center", developer.contract()["paths"])
+
+    def test_command_palette_finds_ranked_records_and_scoped_activity(self):
+        phrase = f"Palette note {self.prefix}"
+        note = api.add_note(self.lead, phrase)["name"]
+        phone = "+91 (999) 999-9999"
+        self.assertEqual(search.results(phone, entity="leads")["items"][0]["id"], self.lead)
+        state = search.palette(frappe.as_json([self.lead]))
+        self.assertEqual([row["id"] for row in state["recent"]], [self.lead])
+        matches = search.results(phrase[:45], entity="activity")["items"]
+        self.assertEqual(matches[0]["anchor"], "note-" + note)
+        self.assertIn("Palette note", matches[0]["snippet"])
+        focused = activity.timeline(self.lead, focus=matches[0]["anchor"])["items"]
+        self.assertEqual([row.document for row in focused], [note])
+        frappe.set_user(self.users[1])
+        self.assertEqual(search.results(phrase[:45], entity="activity")["items"], [])
+        self.assertEqual(search.palette(frappe.as_json([self.lead]))["recent"], [])
 
     def test_inbound_routes_to_active_owner_and_deduplicates_provider_event(self):
         with self.assertRaises(frappe.PermissionError):

@@ -102,7 +102,7 @@ For an installed Chrome or Edge, set `UC_E2E_BROWSER_CHANNEL` to `chrome` or `ms
 
 Environment variables are listed in [the example environment file](.env.example). The app uses a short queue worker and the Frappe scheduler. Open **Integration diagnostics** as a manager to inspect queue state, recent worker activity and provider callbacks. If the status says **Awaiting sweep**, check `docker compose exec app tail -n 50 logs/uc-scheduler.log` and `logs/uc-worker.log` inside the container. Changes to DocTypes and indexes are applied by `bench migrate`, which runs on Compose app startup.
 
-See the [founder walkthrough](docs/implementation/FOUNDER-DEMO.md) for the demo sequence and scoped restore, [architecture](docs/ARCHITECTURE.md) for the data and provider model, [API](docs/API.md) for RPC contracts, and [Day 3 verification](docs/implementation/DAY-3.md) for the latest checks.
+See the [founder walkthrough](docs/implementation/FOUNDER-DEMO.md) for the demo sequence and scoped restore, [architecture](docs/ARCHITECTURE.md) for the data and provider model, and the [developer guide](docs/developer-guide.md) for source navigation, tests, call simulator operation and the API contract.
 
 ## Install on an existing Frappe Bench
 

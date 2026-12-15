@@ -2,6 +2,8 @@
 
 Workspace RPCs are under `/api/method/university_communications.<module>.<method>`. The browser uses Frappe's session cookie and sends the page's `X-Frappe-CSRF-Token` for JSON POST requests. Successful JSON results are in the Frappe `message` envelope. Download methods return binary responses. A missing session, insufficient role or out-of-scope document returns a Frappe authentication or permission error. Missing records and invalid input return Frappe's document and validation errors. Callers should use the HTTP result and display the returned message as text.
 
+See the [versioned OpenAPI contract](api/openapi.json) and [developer guide](developer-guide.md). Managers can open the in-app **Developer reference**.
+
 ## Leads and workspace
 
 | Methods | Main parameters and results | Access |
@@ -9,6 +11,8 @@ Workspace RPCs are under `/api/method/university_communications.<module>.<method
 | GET `api.bootstrap`, `api.approved_templates`, `api.overview` | Identity, permission flags, site mode and timezone, allowed selections, and permitted lead counts | Staff |
 | GET `api.list_leads`, `lead_workspace.list_view`, `lead_workspace.recent_leads` | Search and allowlisted filters, offset, or known lead IDs. Return scoped rows and pagination metadata | Staff. Intake view requires a manager |
 | GET `api.lead_detail` | `name`. Returns the lead, current channel policies, recent communication summaries, notes and tasks | Lead read |
+| GET `search.results` | `query`, optional `entity`, `offset`, `limit` and `activity`. Returns ranked CRM and admissions records plus matching activity. Matches use two characters for records and three for activity | Staff, with record, parent activity and category permissions |
+| GET `search.palette` | Optional JSON array of recent lead IDs. Returns readable recent leads, upcoming work, personal saved views and CRM command permissions | Current staff user |
 | POST `api.create_lead`, `api.update_lead`, `lead_workspace.save_profile` | Intake identity and applicant details, or a lead ID with allowlisted fields. Creation returns the lead ID, whether it already existed and potential match count for new records | Staff to create, lead write to edit. Changing owner requires a manager |
 | POST `lead_workspace.move`, `lead_workspace.bulk_move` | Lead ID and optional prior stage, or a map of IDs to prior stages. Include a reason for closing as Not interested | Lead write. Stale stage returns a validation error |
 | GET `lead_workspace.duplicates`, POST `lead_workspace.record_duplicate_review` | Lead ID, optional second lead ID and review disposition. Records a decision | Lead read to view, manager to record a decision |
@@ -21,13 +25,17 @@ Workspace RPCs are under `/api/method/university_communications.<module>.<method
 
 | Methods | Main parameters and results | Access |
 | --- | --- | --- |
-| POST `api.send_message` | `lead`, `channel`, `idempotency_key`, `operation` and the applicable template, reply text or call options. An optional `expected_endpoint` rejects a recipient change. Returns the intent ID and state | Lead write and current channel eligibility |
+| POST `api.send_message` | `lead`, `channel`, `idempotency_key`, `operation` and the applicable template, reply text or call options. `expected_endpoint` rejects a recipient change. For SMS, the optional `preview_key` binds the command to the server-rendered body and template revision. Returns the intent ID and state | Lead write and current channel eligibility |
 | POST `api.cancel_intent` | Intent `name`. Cancels an eligible queued request | Lead write |
 | GET `whatsapp.conversation`, POST `whatsapp.mark_read` | `lead`, optional `before` and `query`, or inbound message ID for the read marker. Returns message rows and cursor | Lead read |
+| GET `whatsapp.inbox` | Optional applicant or programme `query` and `offset`. Returns the latest visible activity per enquiry and channel, plus unread flags | Staff with lead read |
 | POST `whatsapp_media.attach`, GET `whatsapp_media.download` | `lead`, filename and base64 content up to 3 MB, or an intent ID for download. Upload returns the private File ID and validated metadata | Lead write and reply eligibility for upload. Lead read for download |
 | GET `sms.preview`, `sms.history`, POST `sms.retry` | Lead and approved template, lead and requested history count, or failed intent ID. Returns preview, delivery rows or a new intent | Lead access. Retry repeats validated template and recipient checks |
 | GET `calls.history`, `calls.active_call`, `calls.status`, `calls.recording` | Lead, current agent, intent ID or call-log ID. Returns agent or scoped call state, history or WAV content | Staff and applicable lead access |
-| POST `calls.end`, `calls.inbound_action`, `calls.wrap_up` | Intent or call-log ID, call action, disposition, notes, next action, stage and optional follow-up | Lead write. Incoming controls also check the assigned call recipient |
+| GET `calls.call_center` | Current agent's active calls and wrap-up records, with scoped queue summaries | Staff. Unlinked calls expose assigned records only and mask caller numbers |
+| POST `calls.end`, `calls.inbound_action`, `calls.wrap_up` | Intent or call-log ID, call action, disposition, notes, next action, stage and optional follow-up. The assigned intake agent can wrap an unlinked call | Lead write for linked calls. Inbound controls require the assigned agent |
+| POST `calls.abandon_waiting` | Call-log ID for a waiting inbound simulation | Manager in simulation mode |
+| GET `calls.draft`, POST `calls.save_draft`, `calls.link_intake` | Call-log ID, or call draft fields with a revision, or destination enquiry with identity confirmation evidence | Assigned agent. Linking also checks target lead write and simulation mode |
 | GET `activity.timeline`, `api.communication_log` | Lead with filters and a stable `before` cursor, or grouped channel history | Staff and applicable lead read |
 | GET `consent.history`, POST `consent.verify_recipient`, `api.record_consent`, `consent.correct_recipient` | Lead, channel, selected endpoint, evidence and new phone when correcting. Returns scoped evidence or the revised endpoint identity | Lead access. Correction requires a manager |
 | GET `whatsapp.templates_for_review`, POST `whatsapp.review_template`, GET `native.whatsapp_templates` | Template revision and supported review decision, or optional search and offset for native approved templates | Manager for simulated review. Native template list requires the upstream permission |

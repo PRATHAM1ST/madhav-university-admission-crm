@@ -7,8 +7,8 @@ const props = defineProps({ items: { type: Array, required: true } })
 const emit = defineEmits(['open'])
 const filters = [
   { value: 'all', label: 'All calls', matches: () => true },
-  { value: 'active', label: 'In progress', matches: row => ['Queued', 'Dispatching', 'Accepted', 'Ringing', 'In Progress'].includes(row.state) },
-  { value: 'wrap', label: 'Needs summary', matches: row => row.lead && row.call_log && !row.outcome && ['Completed', 'Busy', 'No Answer', 'Failed'].includes(row.state) },
+  { value: 'active', label: 'In progress', matches: row => ['Waiting', 'Queued', 'Dispatching', 'Accepted', 'Ringing', 'In Progress'].includes(row.state) },
+  { value: 'wrap', label: 'Needs summary', matches: row => row.can_wrap && !row.outcome && ['Completed', 'Busy', 'No Answer', 'Failed'].includes(row.state) },
   { value: 'unknown', label: 'Needs reconciliation', matches: row => row.state === 'Unknown' },
   { value: 'ready', label: 'Sample recordings', matches: row => row.recording === 'Ready' },
   { value: 'missed', label: 'Missed incoming calls', matches: row => row.direction === 'Incoming' && row.state === 'No Answer' },

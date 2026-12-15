@@ -41,6 +41,9 @@ def apply_receipt(name, status, event_key, *, reconciliation=False):
     if next_state == "Failed":
         notify("Communication failed", "CRM Lead", doc.lead, [doc.requested_by], source=name)
     lead_changed(doc.lead, "communication", doc.requested_by)
+    if doc.channel == "Voice" and next_state in VOICE_TERMINAL:
+        from university_communications.calls import schedule_waiting
+        schedule_waiting()
     if doc.crm_call_log and next_state != "Accepted":
         values = {"status": next_state}
         occurred = now_datetime()

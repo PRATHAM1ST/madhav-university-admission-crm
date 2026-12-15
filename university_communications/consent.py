@@ -1,18 +1,20 @@
 """Recipient verification and channel-specific consent views."""
-from datetime import timedelta
-
 import frappe
-from frappe.utils import get_datetime, now_datetime
+from frappe.utils import now_datetime
 
 from university_communications.api import checked_text
 from university_communications.domain import CHANNELS, fingerprint, normalize_phone
 from university_communications.permissions import is_manager, require_lead, require_manager
-from university_communications.policy import audit, current_endpoint, eligibility
+from university_communications.policy import audit, current_endpoint, decision, reply_deadline, reply_decision
 from university_communications.notifications import lead_changed, lead_owner, notify
 
 PURPOSE = "Admissions updates"
 ENDPOINT_FIELDS = ["name", "channel", "phone_e164", "mapping_status", "verification_evidence", "verified_at",
-                   "verified_by", "last_customer_message_at"]
+                   "verified_by", "last_customer_message_at", "lead", "provider_account"]
+
+
+def capability(code, reason):
+    return {"allowed": code is None, "reason_code": code, "reason": reason}
 
 
 def summaries(lead):
@@ -36,14 +38,21 @@ def summaries(lead):
             state = "Pending verification"
         else:
             state = "Granted" if latest and latest.action == "Grant" else "Not granted"
-        ends = get_datetime(endpoint.last_customer_message_at) + timedelta(hours=24) if endpoint.last_customer_message_at else None
+        now = now_datetime()
+        ends = reply_deadline(endpoint)
+        base = capability(*decision(endpoint, actor=frappe.session.user, operation="Call", now=now))
+        reply = capability(*reply_decision(endpoint.channel, ends, now)) if base["allowed"] else base
         endpoint.update({
             "consent_state": state, "consent": latest, "purpose": PURPOSE,
-            "blocked_reason": eligibility(endpoint.name, actor=frappe.session.user, operation="Call"),
+            "blocked_reason": base["reason"],
             "has_consent": state == "Granted",
-            "reply_window_open": bool(ends and ends > now_datetime()), "reply_window_ends": ends,
+            "reply_window_open": bool(ends and ends > now), "reply_window_ends": ends,
+            "reply_window_remaining_ms": max(0, int((ends - now).total_seconds() * 1000)) if ends else 0,
+            "operations": {"template": base, "text": reply, "attachment": reply, "reaction": reply}
+            if endpoint.channel != "Voice" else {"call": base},
             "can_correct": is_manager(),
         })
+        endpoint.pop("lead")
         channels[endpoint.channel] = endpoint
     return list(channels.values())
 

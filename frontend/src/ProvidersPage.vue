@@ -24,12 +24,14 @@ const response = ref('')
 const scenarioTypes = [
   { value: 'reply', label: 'WhatsApp applicant reply' },
   { value: 'inbound', label: 'Incoming call' },
+  { value: 'unknown', label: 'Incoming call from an unknown number' },
   { value: 'WhatsApp', label: 'WhatsApp template' },
   { value: 'SMS', label: 'SMS template' },
   { value: 'Voice', label: 'Outbound call' },
 ]
 const results = computed(() => ({
   inbound: ['Ringing', 'Connected', 'Missed'],
+  unknown: ['Ringing', 'Connected', 'Missed'],
   Voice: ['Connected', 'Busy', 'No Answer', 'Rejected', 'Timeout', 'Delayed', 'Rate Limited'],
   WhatsApp: ['Success', 'Rejected', 'Timeout', 'Delayed', 'Rate Limited'],
   SMS: ['Success', 'Rejected', 'Timeout', 'Delayed', 'Rate Limited'],
@@ -105,12 +107,15 @@ function runScenario() {
     if (scenario.value === 'reply') {
       await call('simulate_incoming', { lead: applicant, content: message.value, event_key: key }, true)
       notice.value = 'Applicant reply received.'
-    } else if (scenario.value === 'inbound') {
-      const data = await call('lead_detail', { name: applicant })
-      const phone = data.endpoints.find(item => item.channel === 'Voice' && item.mapping_status === 'Verified')?.phone_e164
+    } else if (['inbound', 'unknown'].includes(scenario.value)) {
+      let phone = '+910000000042'
+      if (scenario.value === 'inbound') {
+        const data = await call('lead_detail', { name: applicant })
+        phone = data.endpoints.find(item => item.channel === 'Voice' && item.mapping_status === 'Verified')?.phone_e164
+      }
       if (!phone) throw new Error('Verify the applicant’s voice recipient first.')
-      await call('calls.simulate_inbound', { phone, scenario: response.value, event_key: key }, true)
-      notice.value = 'Incoming call received.'
+      const result = await call('calls.simulate_inbound', { phone, scenario: response.value, event_key: key }, true)
+      notice.value = `Incoming call · ${result.state} · ${result.agent || result.route}`
     } else {
       const voice = scenario.value === 'Voice'
       const args = { lead: applicant, channel: scenario.value, scenario: response.value, idempotency_key: key,
@@ -193,13 +198,13 @@ function runScenario() {
       <TabPanel v-if="data.demo" value="scenarios" class="pt-4">
         <form class="grid max-w-xl gap-4" @submit.prevent="runScenario">
           <label class="grid gap-1.5 text-sm font-medium">Scenario<Select v-model="scenario" :options="scenarioTypes" /></label>
-          <FormControl v-model="lead" label="Enquiry ID" description="Copy the ID from the enquiry URL or pick Use enquiry in the lifecycle inspector." required />
+          <FormControl v-if="scenario !== 'unknown'" v-model="lead" label="Enquiry ID" description="Copy the ID from the enquiry URL or pick Use enquiry in the lifecycle inspector." required />
           <FormControl v-if="scenario === 'reply'" v-model="message" type="textarea" label="Applicant message" :maxlength="2000" required />
           <label v-if="results.length" class="grid gap-1.5 text-sm font-medium">Simulated result<Select v-model="response" :options="results" /></label>
           <label v-if="templateOptions.length" class="grid gap-1.5 text-sm font-medium">Approved template
             <Select v-model="template" :options="[{ label: 'Choose a template', value: '' }, ...templateOptions]" />
           </label>
-          <Button class="w-fit" variant="solid" type="submit" :loading="busy" :disabled="!lead.trim() || (templateOptions.length > 0 && !template)">Run scenario</Button>
+          <Button class="w-fit" variant="solid" type="submit" :loading="busy" :disabled="(scenario !== 'unknown' && !lead.trim()) || (templateOptions.length > 0 && !template)">Run scenario</Button>
         </form>
       </TabPanel>
     </Tabs>

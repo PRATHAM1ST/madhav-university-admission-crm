@@ -128,7 +128,7 @@ async function advance() {
       </section>
     </form>
     <template #actions>
-      <div class="flex flex-wrap justify-end gap-2">
+      <div class="flex flex-wrap justify-end gap-3">
         <Button variant="outline" :disabled="busy" @click="review ? review = null : emit('close')">{{ review ? 'Back' : 'Cancel' }}</Button>
         <Button variant="solid" type="submit" form="distribution-form" :disabled="review ? !moves.length : !canPreview" :loading="busy">
           {{ review ? `Assign ${moves.length} ${moves.length === 1 ? 'lead' : 'leads'}` : 'Preview distribution' }}

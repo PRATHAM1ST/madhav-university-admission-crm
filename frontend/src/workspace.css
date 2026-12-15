@@ -56,6 +56,14 @@ body { @apply bg-surface-base text-base text-ink-gray-9 antialiased; }
 .lead-masthead { @apply mb-6 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 border-b border-outline-gray-2 pb-5 sm:grid-cols-[auto_minmax(0,1fr)_auto]; }
 .lead-page-grid { @apply grid items-start gap-y-6; }
 .lead-page-grid > * { min-width: 0; }
+[role="dialog"] [data-slot="actions"] {
+  @apply flex flex-wrap items-center justify-end gap-3;
+}
+
+.form-actions {
+  @apply flex flex-wrap items-center justify-end gap-3 pt-3;
+}
+
 .lead-overview { @apply grid gap-5; }
 .lead-overview > section + section { @apply border-t border-outline-gray-2 pt-4; }
 .lead-section[tabindex]:focus-visible, .lead-communications:focus-visible { outline: 2px solid var(--outline-blue-4); outline-offset: 4px; }
@@ -66,10 +74,17 @@ body { @apply bg-surface-base text-base text-ink-gray-9 antialiased; }
 .lead-section-empty { @apply py-2 text-sm text-ink-gray-6; }
 .lead-text-link { @apply col-start-2 inline-flex min-h-8 items-center gap-1.5 justify-self-start text-sm font-medium text-ink-gray-7 hover:text-ink-gray-9 hover:underline sm:col-start-auto; }
 .lead-facts { @apply grid gap-2.5 text-sm; }
-.lead-facts > div { @apply grid min-w-0 grid-cols-[3.5rem_minmax(0,1fr)] gap-2; }
+.lead-facts > div {
+  @apply grid min-w-0 items-baseline gap-x-3;
+  grid-template-columns: minmax(0, min(42%, 8rem)) minmax(0, 1fr);
+}
 .lead-facts dt { @apply text-ink-gray-6; }
 .lead-facts dd { overflow-wrap: anywhere; }
-.lead-field-grid { @apply mt-4 grid grid-cols-2 gap-3; }
+#lead-applicant { container-type: inline-size; }
+.lead-field-grid { @apply mt-5 grid gap-3; }
+@container (min-width: 24rem) {
+  .lead-field-grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+}
 .lead-layout-options { @apply grid min-w-40 gap-0.5 p-1.5; }
 .lead-layout-options button { justify-content: flex-start; }
 .lead-activity-filters { @apply mb-1 flex flex-wrap items-start gap-2; }
